@@ -356,7 +356,7 @@ export function DraftChat({
         slashDevice={aiDevice}
         submit={submit}
         toolbar={toolbar}
-        placeholder={t("chat.draftPlaceholder")}
+        placeholder={t(IS_PHONE_APP ? "chat.draftPlaceholderMobile" : "chat.draftPlaceholder")}
         active={false}
         onSent={noop}
         showPill={false}

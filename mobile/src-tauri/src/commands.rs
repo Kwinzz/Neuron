@@ -1,6 +1,8 @@
 //! Commands of the phone app: same names and arguments as the desktop app's, so that `src/lib/ipc.ts` works as is.
 //! This device has no chats or projects of its own: their lists are empty and everything goes to the hosts.
 
+use std::path::Path;
+
 use neuron_lib::attachments::{self, Attachment};
 use neuron_lib::client::MobileShared;
 use neuron_lib::error::{AppError, AppResult};
@@ -11,6 +13,7 @@ use neuron_lib::remote::protocol::DeviceKind;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_apk_installer::ApkInstallerExt;
+use tauri_plugin_mobile_attachments::{self as mobile_attachments, MobileAttachmentsExt};
 
 /// Progress of the APK download ([`release::MobileUpdateProgress`]).
 const UPDATE_PROGRESS_EVENT: &str = "mobile-update://progress";
@@ -96,6 +99,97 @@ pub async fn remote_fetch_attachments(
     attachments: Vec<Attachment>,
 ) -> AppResult<Vec<Attachment>> {
     client::fetch_attachments(state.inner(), &device, &thread_id, attachments).await
+}
+
+fn too_large_error(name: &str) -> AppError {
+    let max = attachments::MAX_SHARED / 1_048_576;
+    AppError::Invalid(neuron_lib::tr!(
+        "{name} : trop lourd pour un autre appareil (max {max} Mo)",
+        "{name}: too large for another device (max {max} MB)"
+    ))
+}
+
+fn import_one(
+    app: &AppHandle,
+    root: &Path,
+    pasted_cache: Option<&Path>,
+    raw: &str,
+) -> AppResult<Attachment> {
+    if raw.starts_with("content://") {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = root.join(&id);
+        std::fs::create_dir_all(&dir)?;
+        let staging = dir.join(".incoming");
+        let copied = match app
+            .mobile_attachments()
+            .copy_uri(raw, &staging, attachments::MAX_SHARED)
+        {
+            Ok(meta) => meta,
+            Err(mobile_attachments::Error::TooLarge(name)) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(too_large_error(&name));
+            }
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(AppError::Invalid(err.to_string()));
+            }
+        };
+        let result = attachments::finalize_staged(
+            root,
+            id,
+            &staging,
+            &copied.name,
+            Some(&copied.mime),
+            copied.size,
+        );
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        return result;
+    }
+
+    let local_str = raw.strip_prefix("file://").unwrap_or(raw);
+    let local = Path::new(local_str);
+    let from_pasted_cache = pasted_cache.is_some_and(|cache| local.starts_with(cache));
+    let result = match std::fs::metadata(local) {
+        Ok(meta) if meta.is_file() && meta.len() > attachments::MAX_SHARED => {
+            let name = local
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(local_str);
+            Err(too_large_error(name))
+        }
+        _ => attachments::import_file(root, local),
+    };
+    if from_pasted_cache {
+        if let Some(parent) = local.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+    result
+}
+
+/// Files picked from the phone (Android `content://` URIs) or staged from the keyboard clipboard,
+/// saved locally before being uploaded to the paired host with the message.
+#[tauri::command]
+pub async fn import_attachments(
+    app: AppHandle,
+    state: State<'_, MobileShared>,
+    paths: Vec<String>,
+) -> AppResult<Vec<Attachment>> {
+    let root = attachments::root(&state.data_dir);
+    let pasted_cache = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|d| d.join("pasted-media"));
+    tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|raw| import_one(&app, &root, pasted_cache.as_deref(), raw))
+            .collect()
+    })
+    .await?
 }
 
 /// A photo or a file picked on the phone, saved here before being sent to the host with the message.

@@ -25,7 +25,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_apk_installer::init());
+        .plugin(tauri_plugin_apk_installer::init())
+        .plugin(tauri_plugin_mobile_attachments::init());
     #[cfg(mobile)]
     {
         builder = builder.plugin(tauri_plugin_barcode_scanner::init());
@@ -59,6 +60,7 @@ pub fn run() {
             commands::remote_call,
             commands::remote_upload_attachments,
             commands::remote_fetch_attachments,
+            commands::import_attachments,
             commands::paste_attachment,
             commands::list_threads,
             commands::list_projects,

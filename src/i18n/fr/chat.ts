@@ -16,6 +16,7 @@ const chat = {
   draftHint:
     "Choisis le modèle (Claude, Codex, Antigravity…) et le niveau de raisonnement, puis écris ton premier message.",
   draftPlaceholder: "Que doit faire l'agent ? (Entrée pour démarrer le chat)",
+  draftPlaceholderMobile: "Que doit faire l'agent ?",
   folderButton: "Dossier…",
   pickWorkDir: "Choisir le dossier de travail",
   remoteDefaultFolder: "Dossier par défaut de {device}",
@@ -40,6 +41,7 @@ const chat = {
   messageAria: "Message",
   composerPlaceholder:
     "Demandez quelque chose à l'agent… (Entrée pour envoyer, Maj+Entrée pour une nouvelle ligne, ↑ historique)",
+  composerPlaceholderMobile: "Demandez quelque chose à l'agent…",
   attachFiles: "Joindre des fichiers",
   attachFilesHint: "Joindre des fichiers (ou coller une image)",
   attachmentRejected: "Pièce jointe refusée",
