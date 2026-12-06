@@ -14,7 +14,12 @@ crate-type = ["rlib"]
 
 # The phone app (mobile/src-tauri) builds against this crate: same lockfile, target folder and profiles.
 [workspace]
-members = [".", "../mobile/src-tauri", "../mobile/plugins/apk-installer"]
+members = [
+  ".",
+  "../mobile/src-tauri",
+  "../mobile/plugins/apk-installer",
+  "../mobile/plugins/mobile-attachments",
+]
 
 [features]
 # The desktop app (agents, tray, updates, command line…). Without it, only what the phone app needs: the remote

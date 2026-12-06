@@ -1,0 +1,14 @@
+[env]
+# Android WebView (mobile/): bridge IME rich content (keyboard clipboard images from Samsung Keyboard / Gboard)
+# into ViewCompat.setOnReceiveContentListener registered by mobile/plugins/mobile-attachments. Ignored off Android.
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = """
+    override fun onCreateInputConnection(
+        outAttrs: android.view.inputmethod.EditorInfo
+    ): android.view.inputmethod.InputConnection? {
+        val ic = super.onCreateInputConnection(outAttrs) ?: return null
+        val mimeTypes = androidx.core.view.ViewCompat.getOnReceiveContentMimeTypes(this) ?: return ic
+        if (mimeTypes.isEmpty() || outAttrs.inputType == android.text.InputType.TYPE_NULL) return ic
+        androidx.core.view.inputmethod.EditorInfoCompat.setContentMimeTypes(outAttrs, mimeTypes)
+        return androidx.core.view.inputmethod.InputConnectionCompat.createWrapper(this, ic, outAttrs)
+    }
+"""

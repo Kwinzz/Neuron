@@ -43,6 +43,7 @@ import {
 import { ThreadSettingsBar } from "@/components/chat/ThreadSettingsBar";
 import { events, ipc, ipcErrorMessage } from "@/lib/ipc";
 import { PASTE_ATTACHMENTS_EVENT, type PastedAttachments } from "@/lib/pasteGuard";
+import { IS_PHONE_APP } from "@/lib/platform";
 import { toast } from "@/stores/toast";
 import { useChat } from "@/stores/chat";
 import { NewMessagesPill } from "./NewMessagesPill";
@@ -532,7 +533,13 @@ export const Composer = memo(function Composer({
 
   // Pasted images (screenshots) and files copied from the explorer become attachments; text pastes normally.
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData.files);
+    const files =
+      e.clipboardData.files.length > 0
+        ? Array.from(e.clipboardData.files)
+        : Array.from(e.clipboardData.items)
+            .filter((item) => item.kind === "file")
+            .map((item) => item.getAsFile())
+            .filter((file): file is File => file !== null);
     if (files.length === 0) return;
     e.preventDefault();
     void addAttachments(files.length, () =>
@@ -766,7 +773,9 @@ export const Composer = memo(function Composer({
               aria-controls={slashOpen ? "slash-menu-listbox" : undefined}
               aria-activedescendant={slashOpen && slashFiltered.length > 0 ? `slash-option-${slashIndex}` : undefined}
               aria-label={t("chat.messageAria")}
-              placeholder={placeholder ?? t("chat.composerPlaceholder")}
+              placeholder={
+                placeholder ?? t(IS_PHONE_APP ? "chat.composerPlaceholderMobile" : "chat.composerPlaceholder")
+              }
               className="min-h-0 max-h-[60vh] flex-none overflow-y-auto px-3.5 pt-3 text-sm leading-6 field-sizing-fixed"
             />
             <InputGroupAddon align="block-end">

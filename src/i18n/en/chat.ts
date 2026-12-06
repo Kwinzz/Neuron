@@ -16,6 +16,7 @@ const chat: Translation<typeof fr> = {
   inProject: "In project",
   draftHint: "Pick the model (Claude, Codex, Antigravity…) and the reasoning level, then write your first message.",
   draftPlaceholder: "What should the agent do? (Enter to start the chat)",
+  draftPlaceholderMobile: "What should the agent do?",
   folderButton: "Folder…",
   pickWorkDir: "Choose the working folder",
   remoteDefaultFolder: "Default folder on {device}",
@@ -39,6 +40,7 @@ const chat: Translation<typeof fr> = {
   // Composer
   messageAria: "Message",
   composerPlaceholder: "Ask the agent something… (Enter to send, Shift+Enter for a new line, ↑ history)",
+  composerPlaceholderMobile: "Ask the agent something…",
   attachFiles: "Attach files",
   attachFilesHint: "Attach files (or paste an image)",
   attachmentRejected: "Attachment rejected",

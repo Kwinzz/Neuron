@@ -24,10 +24,13 @@ tauri-plugin-dialog = "2.7"
 tauri-plugin-opener = "2.7"
 # In-app install of the downloaded APK (Android PackageInstaller), see mobile/plugins/apk-installer.
 tauri-plugin-apk-installer = { path = "../plugins/apk-installer" }
+# Android content:// attachment imports and keyboard clipboard image paste, see mobile/plugins/mobile-attachments.
+tauri-plugin-mobile-attachments = { path = "../plugins/mobile-attachments" }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
 
 # Pairing by scanning the QR code shown in the desktop app's Settings → Devices.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

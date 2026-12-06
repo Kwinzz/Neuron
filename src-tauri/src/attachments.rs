@@ -125,6 +125,72 @@ fn store(
     Ok(Attachment { id, is_image: is_image_mime(&mime), name, path: path.display().to_string(), mime, size })
 }
 
+/// Normalize MIME type aliases returned by mobile content providers.
+pub fn normalize_mime(mime: &str) -> String {
+    let lower = mime.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "image/jpg" => "image/jpeg".to_string(),
+        _ => lower,
+    }
+}
+
+/// Append a matching extension when a mobile content provider returns an extensionless display name (e.g. Android
+/// Photo Picker numeric IDs).
+pub fn ensure_extension(name: &str, mime: Option<&str>) -> String {
+    let has_ext = Path::new(name).extension().is_some_and(|e| !e.is_empty());
+    if has_ext {
+        return name.to_string();
+    }
+    let ext = match mime.map(normalize_mime).as_deref() {
+        Some("image/png") => Some("png"),
+        Some("image/jpeg") => Some("jpg"),
+        Some("image/gif") => Some("gif"),
+        Some("image/webp") => Some("webp"),
+        Some("image/bmp") => Some("bmp"),
+        Some("image/svg+xml") => Some("svg"),
+        Some("image/avif") => Some("avif"),
+        Some("image/heic") => Some("heic"),
+        Some("image/heif") => Some("heif"),
+        Some("application/pdf") => Some("pdf"),
+        Some("text/plain") => Some("txt"),
+        Some("text/markdown") => Some("md"),
+        Some("application/json") => Some("json"),
+        _ => None,
+    };
+    match ext {
+        Some(ext) => format!("{name}.{ext}"),
+        None => name.to_string(),
+    }
+}
+
+/// Adopt a file already copied into `root/<id>/...` (used by Android `content://` imports after streaming the URI).
+pub fn finalize_staged(
+    root: &Path,
+    id: String,
+    staged: &Path,
+    name: &str,
+    mime: Option<&str>,
+    size: u64,
+) -> AppResult<Attachment> {
+    let norm_mime = mime.map(normalize_mime).filter(|m| !m.is_empty());
+    let with_ext = ensure_extension(name, norm_mime.as_deref());
+    let safe = safe_name(&with_ext);
+    let dest = root.join(&id).join(&safe);
+    if staged != dest {
+        std::fs::rename(staged, &dest)?;
+    }
+    let final_mime =
+        norm_mime.filter(|m| m != "application/octet-stream").unwrap_or_else(|| mime_of(&safe).to_string());
+    Ok(Attachment {
+        id,
+        is_image: is_image_mime(&final_mime),
+        name: safe,
+        path: dest.display().to_string(),
+        mime: final_mime,
+        size,
+    })
+}
+
 /// Copy a file picked by the user.
 pub fn import_file(root: &Path, source: &Path) -> AppResult<Attachment> {
     let meta = std::fs::metadata(source)
@@ -312,5 +378,36 @@ mod tests {
         assert!(read_shared(&root, Some(&cwd), &elsewhere.join("photo.png").display().to_string()).is_err());
         assert!(read_shared(&root, None, &cwd.join("chart.png").display().to_string()).is_err());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn finalize_staged_handles_android_names_and_mimes() {
+        let dir = std::env::temp_dir().join(format!("neuron-staged-{}", uuid::Uuid::new_v4().simple()));
+        let root = root(&dir);
+        let id = "abc123".to_string();
+        std::fs::create_dir_all(root.join(&id)).unwrap();
+        let staged = root.join(&id).join(".incoming");
+        std::fs::write(&staged, b"jpeg-bytes").unwrap();
+
+        // Extensionless Android Photo Picker name + image/jpg alias -> gets .jpg and image/jpeg.
+        let att = finalize_staged(&root, id.clone(), &staged, "1000012345", Some("image/jpg"), 10).unwrap();
+        assert_eq!(att.name, "1000012345.jpg");
+        assert_eq!(att.mime, "image/jpeg");
+        assert!(att.is_image);
+        assert!(Path::new(&att.path).is_file());
+        assert_eq!(validate(&root, &[att]).unwrap().len(), 1);
+
+        // Generic octet-stream MIME falls back to extension-based MIME.
+        let id2 = "def456".to_string();
+        std::fs::create_dir_all(root.join(&id2)).unwrap();
+        let staged2 = root.join(&id2).join(".incoming");
+        std::fs::write(&staged2, b"png-bytes").unwrap();
+        let att2 =
+            finalize_staged(&root, id2, &staged2, "Screenshot_2026.png", Some("application/octet-stream"), 9).unwrap();
+        assert_eq!(att2.name, "Screenshot_2026.png");
+        assert_eq!(att2.mime, "image/png");
+        assert!(att2.is_image);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

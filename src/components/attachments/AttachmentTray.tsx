@@ -57,7 +57,7 @@ const AttachmentTile = memo(function AttachmentTile({
           type="button"
           onClick={() => onRemove(item.id)}
           aria-label={t("chat.removeAttachment", { name: item.name })}
-          className="absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-full border bg-background/80 text-foreground opacity-0 transition-opacity duration-150 outline-none hover:bg-background group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-full border bg-background/80 text-foreground opacity-0 transition-opacity duration-150 outline-none hover:bg-background group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100"
         >
           <X className="size-3" aria-hidden="true" />
         </button>
