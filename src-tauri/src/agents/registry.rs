@@ -302,6 +302,15 @@ fn emit(events: &dyn EventSink, thread_id: &str, event: AgentEvent) {
     events::emit(events, AGENT_EVENT_CHANNEL, &envelope);
 }
 
+/// A message could not reach its agent: the chat must not stay « starting » (the caller reports the error itself).
+async fn start_failed(db: &Db, events: &dyn EventSink, thread_id: &str) {
+    let id = thread_id.to_string();
+    if let Err(err) = db.call(move |c| threads::set_status(c, &id, ThreadStatus::Error, now_ms())).await {
+        tracing::warn!(%err, thread = %thread_id, "could not record the failed start");
+    }
+    emit(events, thread_id, AgentEvent::ThreadStatusChanged { status: ThreadStatus::Error, detail: None });
+}
+
 /// "Corrige le bug de login\n…" → "Corrige le bug de login" (≤ 60 chars).
 pub fn title_from_prompt(prompt: &str) -> String {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Nouveau thread");
@@ -554,7 +563,10 @@ impl AgentRegistry {
                     );
                     return Ok(());
                 }
-                Err(err) => return Err(err),
+                Err(err) => {
+                    start_failed(db, sink, thread_id).await;
+                    return Err(err);
+                }
             };
             // Stopped while the process was starting: keep it (the next message reuses it) but never send this one.
             if self.pending_stops.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(thread_id) {
@@ -576,6 +588,7 @@ impl AgentRegistry {
             self.lock().remove(thread_id);
             tracing::warn!(thread = %thread_id, attempt, "session gone, respawning");
         }
+        start_failed(db, sink, thread_id).await;
         Err(AppError::Other(crate::tr!(
             "la session de l'agent s'est arrêtée immédiatement",
             "the agent session stopped right away"
@@ -2221,6 +2234,59 @@ mod tests {
             Ok(AdapterEvent::Status { status: ThreadStatus::Running, detail: Some(d) }) if d == "cargo build"
         ));
         assert!(registry.respond_permission("t", "r1", true, None, None).is_err());
+    }
+
+    /// A message that cannot reach an agent (here: no working folder) must not leave the chat « starting ».
+    #[tokio::test]
+    async fn failed_send_does_not_leave_the_chat_starting() {
+        use crate::events::EventSink;
+        use crate::state::{AppPaths, AppState};
+
+        struct Collector(Mutex<Vec<Value>>);
+        impl EventSink for Collector {
+            fn emit_value(&self, channel: &str, payload: Value) {
+                if channel == AGENT_EVENT_CHANNEL {
+                    self.0.lock().unwrap().push(payload);
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("neuron-failed-send-{}", uuid::Uuid::new_v4().simple()));
+        let paths = AppPaths {
+            data_dir: dir.clone(),
+            db_path: dir.join("neuron.db"),
+            neuron_home: dir.join(".neuron"),
+            memory_file: dir.join(".neuron").join("memory.md"),
+        };
+        let collector = Arc::new(Collector(Mutex::new(Vec::new())));
+        let sink: Arc<dyn EventSink> = collector.clone();
+        let state = Arc::new(AppState::open(paths, sink, Instant::now()).unwrap());
+        state
+            .db
+            .call(|c| {
+                c.execute(
+                    "INSERT INTO threads (id, agent, title, status, created_at, updated_at)
+                     VALUES ('t1', 'claude_code', '', 'idle', 1, 1)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        assert!(state.agents.send_prompt(&state, "t1", "hello", Vec::new(), None).await.is_err());
+        let status = state.db.call(|c| Ok(threads::get(c, "t1")?.map(|t| t.status))).await.unwrap();
+        assert_eq!(status, Some(ThreadStatus::Error));
+        // The last status the UI hears about is the error, not « starting ».
+        let last = collector
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| (e["event"]["kind"] == "ThreadStatusChanged").then(|| e["event"]["status"].clone()));
+        assert_eq!(last, Some(json!("error")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
