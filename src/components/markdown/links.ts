@@ -25,10 +25,13 @@ export function linkTarget(href: string | undefined): LinkTarget {
   let path = href;
   if (/^file:/i.test(path)) {
     try {
-      path = new URL(path).pathname;
+      path = new URL(path).pathname; // without its #anchor
     } catch {
       return null;
     }
+  } else {
+    // #L12-L20, before decoding and in the last segment only: a folder may be named `C#` (or `C%23` in a URL).
+    path = path.replace(/#(?:(?!%5C)[^\\/])*$/i, "");
   }
   try {
     path = decodeURIComponent(path);
@@ -36,7 +39,6 @@ export function linkTarget(href: string | undefined): LinkTarget {
     // Not percent-encoded: keep it as written.
   }
   path = path
-    .replace(/#.*$/, "") // #L12-L20
     .replace(/^\/([A-Za-z]:[\\/])/, "$1") // /C:/… → C:/…
     .replace(/:\d+(?::\d+)?$/, ""); // main.rs:12:5
   const windows = /^[A-Za-z]:[\\/]/.test(path);
