@@ -70,7 +70,11 @@ pub fn take_crash_marker() -> Option<crate::diagnostics::CrashReport> {
 /// Open a folder (a project's, a chat's working directory) in the system file manager.
 #[tauri::command]
 pub async fn open_folder(path: String) -> AppResult<()> {
-    let dir = std::path::PathBuf::from(&path);
+    let mut dir = std::path::PathBuf::from(&path);
+    // A link to a file without extension (`Makefile`, `LICENSE`) looks like a folder to the page: its folder.
+    if tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_file()) {
+        dir.pop();
+    }
     // Folders only: never hand an arbitrary file or URL to the system opener.
     if !tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
         return Err(AppError::NotFound(crate::tr!("dossier introuvable : {path}", "folder not found: {path}")));
