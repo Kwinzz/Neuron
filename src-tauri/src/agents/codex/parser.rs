@@ -32,6 +32,27 @@ fn u(v: &Value, key: &str) -> u64 {
 
 /// `"C:\…\powershell.exe" -Command 'echo hi'` → `echo hi`.
 pub fn display_command(raw: &str) -> String {
+    // A command that contains a single quote is passed in double quotes: `/usr/bin/zsh -lc "echo 'a' \"$b\""`.
+    // Only right after a shell, so `gcc -c "a b.c"` stays as it is.
+    let is_shell =
+        |program: &str| matches!(program.rsplit(['/', '\\']).next(), Some("sh" | "bash" | "zsh" | "dash" | "fish"));
+    for marker in [" -c \"", " -lc \""] {
+        let Some(i) = raw.find(marker).filter(|i| is_shell(&raw[..*i])) else { continue };
+        let Some(inner) = raw[i + marker.len()..].strip_suffix('"') else { continue };
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            // Inside double quotes the shell only unescapes these four.
+            match (c, chars.peek()) {
+                ('\\', Some(&n)) if matches!(n, '"' | '\\' | '$' | '`') => {
+                    out.push(n);
+                    chars.next();
+                }
+                _ => out.push(c),
+            }
+        }
+        return out;
+    }
     for marker in ["-Command '", "-c '", "-lc '"] {
         if let Some(i) = raw.find(marker) {
             let inner = &raw[i + marker.len()..];
@@ -331,6 +352,12 @@ mod tests {
     fn command_display() {
         assert_eq!(display_command(r#""C:\ps.exe" -Command 'npm test'"#), "npm test");
         assert_eq!(display_command("ls -la"), "ls -la");
+        assert_eq!(
+            display_command(r#"/usr/bin/zsh -lc "curl -w '%{http_code}\\n' \"$URL\" && echo \`date\`""#),
+            r#"curl -w '%{http_code}\n' "$URL" && echo `date`"#
+        );
+        assert_eq!(display_command(r#"gcc -c "a b.c""#), r#"gcc -c "a b.c""#);
+        assert_eq!(display_command(r#"/bin/bash -lc "python3 -c 'print(1)'""#), "python3 -c 'print(1)'");
     }
 
     #[test]
