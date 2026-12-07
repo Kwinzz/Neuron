@@ -203,6 +203,11 @@ impl CodexParser {
                 out
             }
             Some("web_search") => {
+                // `item.started` has an empty query (it comes with `item.completed`), and a started tool keeps its
+                // input: wait for the query rather than show a search for nothing.
+                if !completed && item.get("query").and_then(Value::as_str).is_none_or(str::is_empty) {
+                    return Vec::new();
+                }
                 let mut out = self.tool(id.clone(), "WebSearch", json!({ "query": item.get("query") }));
                 if completed {
                     out.push(AdapterEvent::ToolCallResult { id, output: String::new(), is_error: false });
@@ -291,6 +296,25 @@ mod tests {
         let usage = usage.expect("turn completed");
         assert_eq!(usage.cache_read, 28416);
         assert_eq!(usage.input, 43345 - 28416);
+    }
+
+    /// codex-cli 0.172: the query is only known when the search completes.
+    #[test]
+    fn web_search_shows_its_query() {
+        let events = run(concat!(
+            r#"{"type":"item.started","item":{"id":"exec-1","type":"web_search","query":"","action":{"type":"other"}}}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"id":"exec-1","type":"web_search","query":"tauri 2 latest release","action":{"type":"search","query":"tauri 2 latest release"}}}"#,
+        ));
+        let queries: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                AdapterEvent::ToolCallStart { name, input, .. } if name == "WebSearch" => input["query"].as_str(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queries, ["tauri 2 latest release"]);
+        assert!(events.iter().any(|e| matches!(e, AdapterEvent::ToolCallResult { is_error: false, .. })));
     }
 
     #[test]
