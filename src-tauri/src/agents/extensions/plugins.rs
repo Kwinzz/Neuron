@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -25,7 +25,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const MUTATION_TIMEOUT: Duration = Duration::from_secs(180);
 const CACHE_TTL: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PluginComponents {

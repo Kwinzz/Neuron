@@ -12,7 +12,11 @@ import type { AddMcpServerInput } from "@/bindings/AddMcpServerInput";
 import type { AgentAccess } from "@/bindings/AgentAccess";
 import type { AgentEventEnvelope } from "@/bindings/AgentEventEnvelope";
 import type { AgentExtensionsSnapshot } from "@/bindings/AgentExtensionsSnapshot";
+import type { CatalogPage } from "@/bindings/CatalogPage";
+import type { CatalogQuery } from "@/bindings/CatalogQuery";
 import type { CreateSkillInput } from "@/bindings/CreateSkillInput";
+import type { InstallPluginInput } from "@/bindings/InstallPluginInput";
+import type { MarketplaceList } from "@/bindings/MarketplaceList";
 import type { ExtensionScope } from "@/bindings/ExtensionScope";
 import type { McpHealthResult } from "@/bindings/McpHealthResult";
 import type { SkillDocument } from "@/bindings/SkillDocument";
@@ -555,6 +559,28 @@ export const ipc = {
     scope: ExtensionScope,
     projectId: string | null = null,
   ): Promise<void> => invoke<void>("uninstall_plugin", { agent, id, scope, projectId }),
+  /** One page of the plugin store: CLI marketplace catalogs filtered / sorted in Rust (local only). */
+  searchPluginCatalog: (query: CatalogQuery): Promise<CatalogPage> =>
+    invoke<CatalogPage>("search_plugin_catalog", { query }),
+  /** `claude plugin details` (component inventory + projected token cost, plain text; empty for other CLIs). */
+  pluginDetails: (agent: AgentKind, id: string): Promise<string> => invoke<string>("plugin_details", { agent, id }),
+  /** Install a plugin through its CLI (local only). */
+  installPlugin: (input: InstallPluginInput): Promise<void> => invoke<void>("install_plugin", { input }),
+  /** Update a Claude plugin to its latest version (local only). */
+  updatePlugin: (agent: AgentKind, id: string, projectId: string | null = null): Promise<void> =>
+    invoke<void>("update_plugin", { agent, id, projectId }),
+  /** Marketplaces configured in Claude Code and Codex (local only). */
+  listPluginMarketplaces: (): Promise<MarketplaceList> => invoke<MarketplaceList>("list_plugin_marketplaces"),
+  /** Add a marketplace (`owner/repo`, git URL or path) to a CLI (local only). */
+  addPluginMarketplace: (agent: AgentKind, source: string): Promise<void> =>
+    invoke<void>("add_plugin_marketplace", { agent, source }),
+  /** Remove a marketplace from a CLI (local only). */
+  removePluginMarketplace: (agent: AgentKind, name: string): Promise<void> =>
+    invoke<void>("remove_plugin_marketplace", { agent, name }),
+  /** Refresh a CLI's marketplace snapshots (local only). */
+  updatePluginMarketplaces: (agent: AgentKind): Promise<void> => invoke<void>("update_plugin_marketplaces", { agent }),
+  /** Antigravity: import the plugins installed in Claude Code (`agy plugin import claude`; local only). */
+  importClaudePluginsIntoAntigravity: (): Promise<string> => invoke<string>("import_claude_plugins_into_antigravity"),
   /** Native folder picker; resolves to null when cancelled. */
   pickDirectory: async (defaultPath?: string): Promise<string | null> => {
     const picked = await openDialog({ directory: true, multiple: false, ...(defaultPath ? { defaultPath } : {}) });

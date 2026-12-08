@@ -1,0 +1,799 @@
+//! Plugin store: catalogs of the marketplaces configured in each CLI, and installation through the official CLI.
+//!
+//! - Catalogs come from `claude plugin list --available --json` (≈ 4 400 entries) and
+//!   `codex plugin list --available --json` (≈ 20 000 entries, 9 MB, no descriptions). Antigravity has no listable
+//!   catalog: it installs by name only. Neuron makes no network call itself — the CLIs refresh their marketplaces.
+//! - The full lists stay in Rust (memory cache 10 min + `<data_dir>/plugin-catalog-<agent>.json`, used when the CLI
+//!   fails): the front only ever receives one filtered, sorted page (`search`).
+//! - Claude entries are enriched from `~/.claude/plugins/plugin-catalog-cache.json` (components, context cost).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::agents::events::AgentKind;
+use crate::agents::process::command;
+use crate::error::{AppError, AppResult};
+
+use super::ExtensionScope;
+use super::plugins::{self, PluginComponents};
+
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(60);
+const CATALOG_TTL: Duration = Duration::from_secs(10 * 60);
+const MUTATION_TIMEOUT: Duration = Duration::from_secs(180);
+const MAX_PAGE: u32 = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogPlugin {
+    pub agent: AgentKind,
+    /// `name@marketplace`, passed as is to the CLI's install command.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub marketplace: String,
+    pub version: Option<String>,
+    #[ts(type = "number | null")]
+    pub install_count: Option<u64>,
+    pub category: Option<String>,
+    pub author: Option<String>,
+    /// Web page of the plugin's source (GitHub repo…), when known.
+    pub source_url: Option<String>,
+    /// Inventory known before installing (Claude catalog cache only).
+    pub components: Option<PluginComponents>,
+    /// Tokens added to every session while enabled (Claude catalog estimate).
+    pub context_tokens: Option<u32>,
+    /// Installed by running a command declared by the marketplace (the CLI asks for an explicit confirmation).
+    pub requires_command: bool,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CatalogSort {
+    #[default]
+    Popular,
+    Name,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogQuery {
+    /// `None` = every agent with a catalog (Claude Code, Codex).
+    pub agent: Option<AgentKind>,
+    #[serde(default)]
+    pub query: String,
+    pub marketplace: Option<String>,
+    #[serde(default)]
+    pub sort: CatalogSort,
+    #[serde(default)]
+    pub offset: u32,
+    #[serde(default)]
+    pub limit: u32,
+    /// Hide plugins already installed.
+    #[serde(default)]
+    pub hide_installed: bool,
+    /// Bypass the memory cache (re-run the CLIs).
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogMarketplace {
+    pub agent: AgentKind,
+    pub name: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogPage {
+    pub items: Vec<CatalogPlugin>,
+    /// Matches before pagination.
+    pub total: u32,
+    /// Marketplaces of the agents queried (for the filter), with their plugin count.
+    pub marketplaces: Vec<CatalogMarketplace>,
+    /// Problems while reading a catalog (CLI missing, timeout…), shown as a hint.
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MarketplaceEntry {
+    pub agent: AgentKind,
+    pub name: String,
+    /// `owner/repo`, URL or path the marketplace comes from.
+    pub source: Option<String>,
+    pub path: Option<String>,
+    pub can_remove: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InstallPluginInput {
+    pub agent: AgentKind,
+    /// `name@marketplace` (Claude / Codex) or plugin name / URL (Antigravity).
+    pub id: String,
+    /// `User` or `Project` / `Local` (Claude only; needs `project_id`).
+    pub scope: ExtensionScope,
+    pub project_id: Option<String>,
+}
+
+// ---- Catalog loading ----------------------------------------------------------------------------------
+
+type CatalogCache = HashMap<AgentKind, (Instant, Arc<Vec<CatalogPlugin>>)>;
+static CACHE: Mutex<Option<CatalogCache>> = Mutex::new(None);
+
+/// Agents whose CLI exposes a listable catalog.
+pub const CATALOG_AGENTS: [AgentKind; 2] = [AgentKind::ClaudeCode, AgentKind::Codex];
+
+/// Forget cached catalogs (after an install / uninstall / marketplace change: the `installed` flags move).
+pub fn invalidate(agent: Option<AgentKind>) {
+    if let Ok(mut guard) = CACHE.lock()
+        && let Some(map) = guard.as_mut()
+    {
+        map.retain(|a, _| agent.is_some_and(|want| want != *a));
+    }
+}
+
+fn cli_binary(agent: AgentKind) -> Option<String> {
+    match agent {
+        AgentKind::ClaudeCode => Some(std::env::var("NEURON_CLAUDE_BIN").unwrap_or_else(|_| "claude".into())),
+        AgentKind::Codex => Some(std::env::var("NEURON_CODEX_BIN").unwrap_or_else(|_| "codex".into())),
+        AgentKind::Antigravity => Some(crate::agents::antigravity::quota::binary()),
+        AgentKind::Generic => None,
+    }
+}
+
+fn disk_cache_path(data_dir: &Path, agent: AgentKind) -> PathBuf {
+    let tag = match agent {
+        AgentKind::ClaudeCode => "claude",
+        AgentKind::Codex => "codex",
+        AgentKind::Antigravity => "antigravity",
+        AgentKind::Generic => "generic",
+    };
+    data_dir.join(format!("plugin-catalog-{tag}.json"))
+}
+
+async fn load(
+    agent: AgentKind,
+    home: &Path,
+    data_dir: &Path,
+    refresh: bool,
+) -> (Arc<Vec<CatalogPlugin>>, Option<String>) {
+    if !refresh
+        && let Ok(guard) = CACHE.lock()
+        && let Some((at, list)) = guard.as_ref().and_then(|m| m.get(&agent))
+        && at.elapsed() < CATALOG_TTL
+    {
+        return (list.clone(), None);
+    }
+    let fetched = fetch(agent, home).await;
+    let disk = disk_cache_path(data_dir, agent);
+    match fetched {
+        Ok(list) => {
+            let list = Arc::new(list);
+            if let Ok(mut guard) = CACHE.lock() {
+                guard.get_or_insert_with(HashMap::new).insert(agent, (Instant::now(), list.clone()));
+            }
+            let to_save = list.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(json) = serde_json::to_vec(&*to_save)
+                    && let Err(err) = std::fs::write(&disk, json)
+                {
+                    tracing::debug!("plugin catalog cache not written: {err}");
+                }
+            })
+            .await;
+            (list, None)
+        }
+        Err(warning) => {
+            // Last known catalog, so the store stays usable offline or while the CLI is broken.
+            let cached = tokio::task::spawn_blocking(move || {
+                std::fs::read(&disk).ok().and_then(|b| serde_json::from_slice::<Vec<CatalogPlugin>>(&b).ok())
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+            (Arc::new(cached), warning)
+        }
+    }
+}
+
+/// Run the CLI and parse its catalog. `Err(Some(msg))` = worth telling the user, `Err(None)` = CLI absent.
+async fn fetch(agent: AgentKind, home: &Path) -> Result<Vec<CatalogPlugin>, Option<String>> {
+    if !CATALOG_AGENTS.contains(&agent) {
+        return Ok(Vec::new());
+    }
+    let Some(binary) = cli_binary(agent) else { return Ok(Vec::new()) };
+    let args: Vec<String> = ["plugin", "list", "--available", "--json"].iter().map(|s| s.to_string()).collect();
+    let child = command(&binary, &args, &std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let output = match tokio::time::timeout(CATALOG_TIMEOUT, child).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => return Err(None),
+        Ok(Err(err)) => return Err(Some(format!("{binary}: {err}"))),
+        Err(_) => {
+            return Err(Some(crate::tr!(
+                "{binary} n'a pas répondu à temps lors de la lecture du catalogue",
+                "{binary} timed out while reading its catalog"
+            )));
+        }
+    };
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(Some(if err.is_empty() {
+            format!("{binary} plugin list --available: {}", output.status)
+        } else {
+            err
+        }));
+    }
+    let home = home.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let mut list = match agent {
+            AgentKind::ClaudeCode => parse_claude_catalog(&raw),
+            AgentKind::Codex => parse_codex_catalog(&raw),
+            _ => Ok(Vec::new()),
+        }
+        .map_err(|e| Some(format!("{binary} plugin list --available: {e}")))?;
+        if agent == AgentKind::ClaudeCode {
+            enrich_claude(&mut list, &home);
+        }
+        Ok(list)
+    })
+    .await
+    .map_err(|e| Some(e.to_string()))?
+}
+
+// ---- Parsing (pure, unit-tested) ----------------------------------------------------------------------
+
+fn str_field(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn installed_ids(root: &Value) -> HashSet<String> {
+    root.get("installed")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| str_field(p, "id").or_else(|| str_field(p, "pluginId")))
+        .collect()
+}
+
+/// Web page for a Claude marketplace `source` (git repo URL, `git-subdir`, `github`).
+fn claude_source_url(source: Option<&Value>) -> Option<String> {
+    let src = source?.as_object()?;
+    let url = match src.get("source").and_then(Value::as_str) {
+        Some("github") => format!("https://github.com/{}", src.get("repo")?.as_str()?),
+        Some("url" | "git-subdir" | "git") => {
+            let base = src.get("url")?.as_str()?.trim_end_matches(".git").to_string();
+            match (src.get("path").and_then(Value::as_str), base.starts_with("https://github.com/")) {
+                (Some(path), true) => {
+                    let r = src.get("ref").and_then(Value::as_str).unwrap_or("HEAD");
+                    format!("{base}/tree/{r}/{}", path.trim_start_matches("./"))
+                }
+                _ => base,
+            }
+        }
+        _ => return None,
+    };
+    url.starts_with("https://").then_some(url)
+}
+
+pub(crate) fn parse_claude_catalog(raw: &str) -> Result<Vec<CatalogPlugin>, String> {
+    let root: Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
+    let installed = installed_ids(&root);
+    let mut out = Vec::new();
+    for item in root.get("available").and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = str_field(item, "pluginId") else { continue };
+        let (name_from_id, mp_from_id) = id.rsplit_once('@').map(|(n, m)| (n.to_string(), m.to_string())).unzip();
+        let source = item.get("source");
+        out.push(CatalogPlugin {
+            agent: AgentKind::ClaudeCode,
+            name: str_field(item, "name").or(name_from_id).unwrap_or_else(|| id.clone()),
+            description: str_field(item, "description").unwrap_or_default(),
+            marketplace: str_field(item, "marketplaceName").or(mp_from_id).unwrap_or_default(),
+            version: str_field(item, "version"),
+            install_count: item.get("installCount").and_then(Value::as_u64),
+            category: None,
+            author: None,
+            source_url: claude_source_url(source),
+            components: None,
+            context_tokens: None,
+            requires_command: source.and_then(|s| s.get("source")).and_then(Value::as_str) == Some("command"),
+            installed: installed.contains(&id),
+            id,
+        });
+    }
+    Ok(out)
+}
+
+/// Codex remote entries named `app-<32 hex>`: connectors without a readable name, hidden from the store.
+fn is_opaque_codex_name(name: &str) -> bool {
+    name.strip_prefix("app-").is_some_and(|h| h.len() >= 24 && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+pub(crate) fn parse_codex_catalog(raw: &str) -> Result<Vec<CatalogPlugin>, String> {
+    let root: Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let all = ["installed", "available"].into_iter().filter_map(|k| root.get(k).and_then(Value::as_array)).flatten();
+    for item in all {
+        let Some(id) = str_field(item, "pluginId") else { continue };
+        let name = str_field(item, "name").unwrap_or_else(|| id.clone());
+        if is_opaque_codex_name(&name) || !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(CatalogPlugin {
+            agent: AgentKind::Codex,
+            description: String::new(),
+            marketplace: str_field(item, "marketplaceName").unwrap_or_default(),
+            version: str_field(item, "version"),
+            install_count: None,
+            category: None,
+            author: None,
+            source_url: None,
+            components: None,
+            context_tokens: None,
+            requires_command: false,
+            installed: item.get("installed").and_then(Value::as_bool).unwrap_or(false),
+            name,
+            id,
+        });
+    }
+    Ok(out)
+}
+
+/// Components, category, author and context cost from Claude's local catalog cache.
+fn enrich_claude(list: &mut [CatalogPlugin], home: &Path) {
+    let path = home.join(".claude").join("plugins").join("plugin-catalog-cache.json");
+    let Some(root) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+        return;
+    };
+    let Some(plugins) = root.get("catalog").and_then(|c| c.get("plugins")).and_then(Value::as_object) else { return };
+    for p in list.iter_mut() {
+        let Some(entry) = plugins.get(&p.id) else { continue };
+        let arr = |key: &str| {
+            entry
+                .get("components")
+                .and_then(|c| c.get(key))
+                .and_then(Value::as_array)
+                .map(|a| a.len() as u32)
+                .unwrap_or(0)
+        };
+        p.components = Some(PluginComponents {
+            skills: arr("skills"),
+            commands: arr("commands"),
+            agents: arr("agents"),
+            mcp_servers: arr("mcpServers"),
+            apps: 0,
+            lsp_servers: arr("lspServers"),
+            hooks: arr("hooks") > 0,
+        });
+        p.context_tokens = entry
+            .get("tokens")
+            .and_then(Value::as_object)
+            .and_then(|t| t.values().next())
+            .and_then(|t| t.get("always_on"))
+            .and_then(Value::as_u64)
+            .map(|n| n.min(u64::from(u32::MAX)) as u32);
+        let mp_entry = entry.get("marketplace_entry");
+        p.category = mp_entry.and_then(|e| str_field(e, "category"));
+        p.author = mp_entry.and_then(|e| e.get("author")).and_then(|a| match a {
+            Value::String(s) => Some(s.clone()),
+            Value::Object(o) => o.get("name").and_then(Value::as_str).map(str::to_string),
+            _ => None,
+        });
+        if p.install_count.is_none() {
+            p.install_count = entry.get("unique_installs").and_then(Value::as_u64);
+        }
+    }
+}
+
+// ---- Search -------------------------------------------------------------------------------------------
+
+/// Score of `item` for a lower-cased, whitespace-split query (0 = no match). Every term must match somewhere.
+fn score(item: &CatalogPlugin, terms: &[String]) -> u32 {
+    if terms.is_empty() {
+        return 1;
+    }
+    let name = item.name.to_lowercase();
+    let desc = item.description.to_lowercase();
+    let extra = format!(
+        "{} {} {}",
+        item.category.as_deref().unwrap_or_default(),
+        item.author.as_deref().unwrap_or_default(),
+        item.marketplace
+    )
+    .to_lowercase();
+    let mut total = 0;
+    for term in terms {
+        let s = if name == *term {
+            100
+        } else if name.starts_with(term.as_str()) {
+            60
+        } else if name.contains(term.as_str()) {
+            40
+        } else if desc.contains(term.as_str()) {
+            10
+        } else if extra.contains(term.as_str()) {
+            5
+        } else {
+            return 0;
+        };
+        total += s;
+    }
+    total
+}
+
+pub(crate) fn filter_page(
+    lists: &[(AgentKind, Arc<Vec<CatalogPlugin>>)],
+    q: &CatalogQuery,
+) -> (Vec<CatalogPlugin>, u32, Vec<CatalogMarketplace>) {
+    let terms: Vec<String> = q.query.split_whitespace().map(str::to_lowercase).collect();
+    let mut marketplaces: Vec<CatalogMarketplace> = Vec::new();
+    let mut hits: Vec<(u32, &CatalogPlugin)> = Vec::new();
+    for (agent, list) in lists {
+        let mut counts: HashMap<&str, u32> = HashMap::new();
+        for item in list.iter() {
+            *counts.entry(item.marketplace.as_str()).or_default() += 1;
+            if q.marketplace.as_deref().is_some_and(|m| m != item.marketplace) || (q.hide_installed && item.installed) {
+                continue;
+            }
+            let s = score(item, &terms);
+            if s > 0 {
+                hits.push((s, item));
+            }
+        }
+        let mut mps: Vec<CatalogMarketplace> = counts
+            .into_iter()
+            .map(|(name, count)| CatalogMarketplace { agent: *agent, name: name.to_string(), count })
+            .collect();
+        mps.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        marketplaces.extend(mps);
+    }
+    hits.sort_by(|(sa, a), (sb, b)| {
+        let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let by_pop = || b.install_count.unwrap_or(0).cmp(&a.install_count.unwrap_or(0));
+        match q.sort {
+            CatalogSort::Name => by_name(),
+            // With a query, relevance first; popularity breaks ties.
+            CatalogSort::Popular => sb.cmp(sa).then_with(by_pop).then_with(by_name),
+        }
+    });
+    let total = hits.len() as u32;
+    let limit = if q.limit == 0 { 30 } else { q.limit.min(MAX_PAGE) };
+    let items = hits.into_iter().skip(q.offset as usize).take(limit as usize).map(|(_, p)| p.clone()).collect();
+    (items, total, marketplaces)
+}
+
+/// One page of the store for `q`.
+pub async fn search(q: CatalogQuery, home: &Path, data_dir: &Path) -> CatalogPage {
+    let agents: Vec<AgentKind> = match q.agent {
+        Some(a) if CATALOG_AGENTS.contains(&a) => vec![a],
+        Some(_) => Vec::new(),
+        None => CATALOG_AGENTS.to_vec(),
+    };
+    let loaded = futures_util::future::join_all(agents.iter().map(|&a| load(a, home, data_dir, q.refresh))).await;
+    let mut lists = Vec::new();
+    let mut warnings = Vec::new();
+    for (agent, (list, warn)) in agents.into_iter().zip(loaded) {
+        lists.push((agent, list));
+        warnings.extend(warn);
+    }
+    let (items, total, marketplaces) = tokio::task::spawn_blocking(move || filter_page(&lists, &q))
+        .await
+        .unwrap_or_else(|_| (Vec::new(), 0, Vec::new()));
+    CatalogPage { items, total, marketplaces, warnings }
+}
+
+// ---- Install / update / details -----------------------------------------------------------------------
+
+fn validate_target(raw: &str) -> AppResult<String> {
+    let id = raw.trim();
+    if id.is_empty()
+        || id.len() > 300
+        || id.starts_with('-')
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':' | '/'))
+    {
+        return Err(AppError::Invalid(crate::tr!("identifiant de plugin invalide", "invalid plugin id")));
+    }
+    Ok(id.to_string())
+}
+
+/// Arguments for installing a plugin (pure, unit-tested). No `-y`: a marketplace-declared command is never
+/// accepted on the user's behalf.
+pub(crate) fn build_install_args(agent: AgentKind, id: &str, scope: ExtensionScope) -> AppResult<Vec<String>> {
+    let id = validate_target(id)?;
+    match agent {
+        AgentKind::ClaudeCode => {
+            let scope = match scope {
+                ExtensionScope::Project => "project",
+                ExtensionScope::Local => "local",
+                _ => "user",
+            };
+            Ok(vec!["plugin".into(), "install".into(), id, "--scope".into(), scope.into()])
+        }
+        AgentKind::Codex => Ok(vec!["plugin".into(), "add".into(), id]),
+        AgentKind::Antigravity => Ok(vec!["plugin".into(), "install".into(), id]),
+        AgentKind::Generic => Err(AppError::Invalid(crate::tr!(
+            "non pris en charge pour les CLI génériques",
+            "not supported for generic CLIs"
+        ))),
+    }
+}
+
+async fn run(agent: AgentKind, args: Vec<String>, cwd: Option<&Path>) -> AppResult<String> {
+    let binary = cli_binary(agent).ok_or_else(|| {
+        AppError::Invalid(crate::tr!("non pris en charge pour les CLI génériques", "not supported for generic CLIs"))
+    })?;
+    let dir = cwd.filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let result = super::manage::run_cli_checked(&binary, &args, &dir, MUTATION_TIMEOUT).await;
+    invalidate(Some(agent));
+    plugins::invalidate(Some(agent));
+    crate::agents::slash::invalidate(Some(agent), None);
+    result
+}
+
+pub async fn install(input: &InstallPluginInput, cwd: Option<&Path>) -> AppResult<()> {
+    if matches!(input.scope, ExtensionScope::Project | ExtensionScope::Local) && cwd.is_none() {
+        return Err(AppError::Invalid(crate::tr!(
+            "une installation dans un projet demande un projet",
+            "a project install needs a project"
+        )));
+    }
+    run(input.agent, build_install_args(input.agent, &input.id, input.scope)?, cwd).await.map(|_| ())
+}
+
+/// Update a Claude plugin to its latest version (`claude plugin update`).
+pub async fn update(agent: AgentKind, id: &str, cwd: Option<&Path>) -> AppResult<()> {
+    if agent != AgentKind::ClaudeCode {
+        return Err(AppError::Invalid(crate::tr!(
+            "ce CLI ne met pas à jour un plugin isolément",
+            "this CLI cannot update a single plugin"
+        )));
+    }
+    run(agent, vec!["plugin".into(), "update".into(), validate_target(id)?], cwd).await.map(|_| ())
+}
+
+/// Component inventory and projected token cost (`claude plugin details`, plain text).
+pub async fn details(agent: AgentKind, id: &str) -> AppResult<String> {
+    if agent != AgentKind::ClaudeCode {
+        return Ok(String::new());
+    }
+    let binary = cli_binary(agent).unwrap_or_default();
+    let args = vec!["plugin".into(), "details".into(), validate_target(id)?];
+    super::manage::run_cli_checked(&binary, &args, &std::env::temp_dir(), Duration::from_secs(60)).await
+}
+
+/// Antigravity: import the plugins already installed in Claude Code (`agy plugin import claude`).
+pub async fn import_into_antigravity() -> AppResult<String> {
+    run(AgentKind::Antigravity, vec!["plugin".into(), "import".into(), "claude".into()], None).await
+}
+
+// ---- Marketplaces -------------------------------------------------------------------------------------
+
+pub(crate) fn parse_claude_marketplaces(raw: &str) -> Vec<MarketplaceEntry> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw.trim()) else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|m| {
+            let name = str_field(m, "name")?;
+            let source = str_field(m, "repo").or_else(|| str_field(m, "url")).or_else(|| str_field(m, "path"));
+            Some(MarketplaceEntry {
+                agent: AgentKind::ClaudeCode,
+                can_remove: name != "claude-plugins-official",
+                path: str_field(m, "installLocation"),
+                source,
+                name,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_codex_marketplaces(raw: &str) -> Vec<MarketplaceEntry> {
+    let Ok(root) = serde_json::from_str::<Value>(raw.trim()) else { return Vec::new() };
+    root.get("marketplaces")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let name = str_field(m, "name")?;
+            Some(MarketplaceEntry {
+                agent: AgentKind::Codex,
+                can_remove: !name.starts_with("openai-"),
+                source: str_field(m, "source").or_else(|| str_field(m, "url")),
+                path: str_field(m, "root").or_else(|| str_field(m, "path")),
+                name,
+            })
+        })
+        .collect()
+}
+
+/// Marketplaces configured in Claude Code and Codex.
+pub async fn list_marketplaces() -> (Vec<MarketplaceEntry>, Vec<String>) {
+    let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    for agent in CATALOG_AGENTS {
+        let Some(binary) = cli_binary(agent) else { continue };
+        let args: Vec<String> = ["plugin", "marketplace", "list", "--json"].iter().map(|s| s.to_string()).collect();
+        match super::manage::run_cli_checked(&binary, &args, &std::env::temp_dir(), Duration::from_secs(30)).await {
+            Ok(raw) => out.extend(match agent {
+                AgentKind::ClaudeCode => parse_claude_marketplaces(&raw),
+                _ => parse_codex_marketplaces(&raw),
+            }),
+            Err(AppError::Invalid(_)) => {} // CLI not installed
+            Err(err) => warnings.push(format!("{binary}: {err}")),
+        }
+    }
+    (out, warnings)
+}
+
+fn validate_marketplace_source(raw: &str) -> AppResult<String> {
+    let src = raw.trim();
+    let ok = !src.is_empty()
+        && src.len() <= 400
+        && !src.starts_with('-')
+        && !src.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !ok {
+        return Err(AppError::Invalid(crate::tr!(
+            "source de marketplace invalide (owner/repo, URL git ou chemin)",
+            "invalid marketplace source (owner/repo, git URL or path)"
+        )));
+    }
+    Ok(src.to_string())
+}
+
+/// Add a marketplace (`owner/repo`, git / https URL or local path).
+pub async fn add_marketplace(agent: AgentKind, source: &str) -> AppResult<()> {
+    if !CATALOG_AGENTS.contains(&agent) {
+        return Err(AppError::Invalid(crate::tr!("ce CLI n'a pas de marketplaces", "this CLI has no marketplaces")));
+    }
+    let args = vec!["plugin".into(), "marketplace".into(), "add".into(), validate_marketplace_source(source)?];
+    run(agent, args, None).await.map(|_| ())
+}
+
+pub async fn remove_marketplace(agent: AgentKind, name: &str) -> AppResult<()> {
+    if !CATALOG_AGENTS.contains(&agent) {
+        return Err(AppError::Invalid(crate::tr!("ce CLI n'a pas de marketplaces", "this CLI has no marketplaces")));
+    }
+    let args = vec!["plugin".into(), "marketplace".into(), "remove".into(), validate_target(name)?];
+    run(agent, args, None).await.map(|_| ())
+}
+
+/// Refresh marketplace snapshots (`claude plugin marketplace update`, `codex plugin marketplace upgrade`).
+pub async fn update_marketplaces(agent: AgentKind) -> AppResult<()> {
+    let verb = match agent {
+        AgentKind::ClaudeCode => "update",
+        AgentKind::Codex => "upgrade",
+        _ => {
+            return Err(AppError::Invalid(crate::tr!(
+                "ce CLI n'a pas de marketplaces",
+                "this CLI has no marketplaces"
+            )));
+        }
+    };
+    run(agent, vec!["plugin".into(), "marketplace".into(), verb.into()], None).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLAUDE: &str = r#"{
+      "installed": [{ "id": "demo@official", "version": "1.0.0", "scope": "user", "enabled": true }],
+      "available": [
+        { "pluginId": "demo@official", "name": "demo", "description": "Demo tools", "marketplaceName": "official",
+          "source": "./plugins/demo", "installCount": 10 },
+        { "pluginId": "rust-lsp@official", "name": "rust-lsp", "description": "Rust language server",
+          "marketplaceName": "official", "installCount": 500,
+          "source": { "source": "git-subdir", "url": "https://github.com/acme/plugins.git", "path": "plugins/rust",
+                      "ref": "v1" } },
+        { "pluginId": "xcode@official", "name": "xcode", "description": "Xcode", "marketplaceName": "official",
+          "source": { "source": "command", "command": "xcrun agent plugin path" } },
+        { "pluginId": "notes@dir", "name": "notes", "description": "Take rust notes", "marketplaceName": "dir",
+          "source": { "source": "url", "url": "https://github.com/me/notes.git" }, "installCount": 3 }
+      ]
+    }"#;
+
+    #[test]
+    fn parses_claude_catalog() {
+        let list = parse_claude_catalog(CLAUDE).unwrap();
+        assert_eq!(list.len(), 4);
+        assert!(list[0].installed);
+        assert_eq!(list[1].source_url.as_deref(), Some("https://github.com/acme/plugins/tree/v1/plugins/rust"));
+        assert!(list[2].requires_command);
+        assert_eq!(list[3].source_url.as_deref(), Some("https://github.com/me/notes"));
+        assert_eq!(list[0].source_url, None, "relative source has no URL of its own");
+    }
+
+    #[test]
+    fn parses_codex_catalog_without_opaque_apps() {
+        let raw = r#"{"installed":[{"pluginId":"visualize@remote","name":"visualize","marketplaceName":"remote",
+            "installed":true}],
+          "available":[{"pluginId":"app-6a83901dde988191b3f3cefdcc19acfa@remote",
+            "name":"app-6a83901dde988191b3f3cefdcc19acfa","marketplaceName":"remote","installed":false},
+            {"pluginId":"slack@remote","name":"slack","marketplaceName":"remote","installed":false},
+            {"pluginId":"visualize@remote","name":"visualize","marketplaceName":"remote","installed":true}]}"#;
+        let list = parse_codex_catalog(raw).unwrap();
+        let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["visualize", "slack"]);
+        assert!(list[0].installed && !list[1].installed);
+    }
+
+    #[test]
+    fn searches_ranks_and_paginates() {
+        let list = Arc::new(parse_claude_catalog(CLAUDE).unwrap());
+        let lists = vec![(AgentKind::ClaudeCode, list)];
+        let mut q = CatalogQuery {
+            agent: None,
+            query: "rust".into(),
+            marketplace: None,
+            sort: CatalogSort::Popular,
+            offset: 0,
+            limit: 10,
+            hide_installed: false,
+            refresh: false,
+        };
+        let (items, total, mps) = filter_page(&lists, &q);
+        assert_eq!(total, 2);
+        assert_eq!(items[0].name, "rust-lsp", "name match beats description match");
+        assert_eq!(mps.iter().map(|m| (m.name.as_str(), m.count)).collect::<Vec<_>>(), [("official", 3), ("dir", 1)]);
+
+        q.query.clear();
+        q.hide_installed = true;
+        q.limit = 2;
+        let (items, total, _) = filter_page(&lists, &q);
+        assert_eq!(total, 3);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "rust-lsp", "most installed first");
+
+        q.marketplace = Some("dir".into());
+        assert_eq!(filter_page(&lists, &q).1, 1);
+    }
+
+    #[test]
+    fn builds_install_args_and_parses_marketplaces() {
+        assert_eq!(
+            build_install_args(AgentKind::ClaudeCode, "demo@official", ExtensionScope::Project).unwrap(),
+            vec!["plugin", "install", "demo@official", "--scope", "project"]
+        );
+        assert_eq!(
+            build_install_args(AgentKind::Codex, "slack@remote", ExtensionScope::User).unwrap(),
+            vec!["plugin", "add", "slack@remote"]
+        );
+        assert!(build_install_args(AgentKind::ClaudeCode, "-y", ExtensionScope::User).is_err());
+        assert!(validate_marketplace_source("acme/plugins").is_ok());
+        assert!(validate_marketplace_source("--evil").is_err());
+        assert!(validate_marketplace_source("a b").is_err());
+
+        let claude = parse_claude_marketplaces(
+            r#"[{"name":"claude-plugins-official","source":"github","repo":"anthropics/claude-plugins-official"},
+                {"name":"roblox","source":"github","repo":"me/roblox","installLocation":"C:\\x"}]"#,
+        );
+        assert_eq!(claude.len(), 2);
+        assert!(!claude[0].can_remove && claude[1].can_remove);
+        assert_eq!(claude[1].source.as_deref(), Some("me/roblox"));
+        let codex = parse_codex_marketplaces(r#"{"marketplaces":[{"name":"openai-curated","root":"C:\\t"}]}"#);
+        assert_eq!(codex[0].path.as_deref(), Some("C:\\t"));
+    }
+}

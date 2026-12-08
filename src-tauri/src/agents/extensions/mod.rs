@@ -4,6 +4,7 @@
 //! Read-only by design (Lot 1): inspects config files directly whenever possible so listing is fast and never
 //! spawns MCP servers or leaks secret environment variable / header values.
 
+pub mod catalog;
 pub mod manage;
 pub mod mcp;
 pub mod plugins;

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::agents::events::AgentKind;
+use crate::agents::extensions::catalog::{self, CatalogPage, CatalogQuery, InstallPluginInput, MarketplaceEntry};
 use crate::agents::extensions::manage::{self, AddMcpServerInput, CreateSkillInput, McpHealthResult};
 use crate::agents::extensions::{self, AgentExtensionsSnapshot, ExtensionScope, SkillDocument, plugins};
 use crate::db::{projects, threads};
@@ -251,4 +252,79 @@ pub async fn uninstall_plugin(
 ) -> AppResult<()> {
     let cwd = resolve_cwd(&state, project_id, None).await?;
     plugins::uninstall(agent, &id, scope, cwd.as_deref()).await
+}
+
+fn home() -> AppResult<PathBuf> {
+    extensions::home_dir()
+        .ok_or_else(|| AppError::Other(crate::tr!("dossier personnel introuvable", "home directory not found")))
+}
+
+/// One page of the plugin store (catalogs of the CLIs' marketplaces, filtered and sorted in Rust). Local only.
+#[tauri::command]
+pub async fn search_plugin_catalog(state: State<'_, Shared>, query: CatalogQuery) -> AppResult<CatalogPage> {
+    Ok(catalog::search(query, &home()?, &state.paths.data_dir).await)
+}
+
+/// Component inventory and projected token cost of a Claude plugin (`claude plugin details`). Local only.
+#[tauri::command]
+pub async fn plugin_details(agent: AgentKind, id: String) -> AppResult<String> {
+    catalog::details(agent, &id).await
+}
+
+/// Install a plugin through its CLI (`claude plugin install`, `codex plugin add`, `agy plugin install`). Local only.
+#[tauri::command]
+pub async fn install_plugin(state: State<'_, Shared>, input: InstallPluginInput) -> AppResult<()> {
+    let cwd = resolve_cwd(&state, input.project_id.clone(), None).await?;
+    catalog::install(&input, cwd.as_deref()).await
+}
+
+/// Update a Claude plugin to its latest version. Local only.
+#[tauri::command]
+pub async fn update_plugin(
+    state: State<'_, Shared>,
+    agent: AgentKind,
+    id: String,
+    project_id: Option<String>,
+) -> AppResult<()> {
+    let cwd = resolve_cwd(&state, project_id, None).await?;
+    catalog::update(agent, &id, cwd.as_deref()).await
+}
+
+#[derive(serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MarketplaceList {
+    pub marketplaces: Vec<MarketplaceEntry>,
+    pub warnings: Vec<String>,
+}
+
+/// Marketplaces configured in Claude Code and Codex. Local only.
+#[tauri::command]
+pub async fn list_plugin_marketplaces() -> AppResult<MarketplaceList> {
+    let (marketplaces, warnings) = catalog::list_marketplaces().await;
+    Ok(MarketplaceList { marketplaces, warnings })
+}
+
+/// Add a marketplace (`owner/repo`, git URL or path) to a CLI. Local only.
+#[tauri::command]
+pub async fn add_plugin_marketplace(agent: AgentKind, source: String) -> AppResult<()> {
+    catalog::add_marketplace(agent, &source).await
+}
+
+/// Remove a marketplace from a CLI. Local only.
+#[tauri::command]
+pub async fn remove_plugin_marketplace(agent: AgentKind, name: String) -> AppResult<()> {
+    catalog::remove_marketplace(agent, &name).await
+}
+
+/// Refresh a CLI's marketplace snapshots (new plugins, versions). Local only.
+#[tauri::command]
+pub async fn update_plugin_marketplaces(agent: AgentKind) -> AppResult<()> {
+    catalog::update_marketplaces(agent).await
+}
+
+/// Antigravity: import the plugins installed in Claude Code (`agy plugin import claude`). Local only.
+#[tauri::command]
+pub async fn import_claude_plugins_into_antigravity() -> AppResult<String> {
+    catalog::import_into_antigravity().await
 }
