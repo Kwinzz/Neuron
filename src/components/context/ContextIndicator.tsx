@@ -26,6 +26,10 @@ interface LoadedContext {
   bundle: ContextBundle | null;
 }
 
+/**
+ * Small trigger in the composer's bottom row (existing chats with context) + the frozen context in a popover.
+ * The label collapses to icon-only when the `composer` container is narrow.
+ */
 export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps) {
   const [loaded, setLoaded] = useState<LoadedContext | null>(null);
   const [open, setOpen] = useState(false);
@@ -70,20 +74,24 @@ export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps)
               variant="ghost"
               size="sm"
               aria-label={t("project.ctxIndicatorAria", { n: count })}
-              className="animate-in fade-in-0 duration-150"
+              className="h-7 gap-1.5 px-2 text-xs font-normal text-muted-foreground transition-colors duration-150 hover:text-foreground data-[state=open]:text-foreground @max-lg/composer:px-1.5"
             >
-              <Layers aria-hidden />
-              <span>{t("project.ctxButton")}</span>
-              <span className="rounded-full bg-muted px-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-                {count}
-              </span>
+              <Layers className="size-3.5" aria-hidden />
+              <span className="hidden @lg/composer:inline">{t("project.ctxButton")}</span>
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent>{t("project.ctxTooltip")}</TooltipContent>
+        <TooltipContent side="top">{t("project.ctxTooltip")}</TooltipContent>
       </Tooltip>
 
-      <PopoverContent align="end" className="w-[460px] max-w-[calc(100vw-2rem)] gap-0 p-0">
+      <PopoverContent
+        align="end"
+        side="top"
+        sideOffset={8}
+        // React events bubble through the portal: the composer addon would focus the textarea and close the popover.
+        onClick={(e) => e.stopPropagation()}
+        className="w-[460px] max-w-[calc(100vw-2rem)] gap-0 p-0"
+      >
         <PopoverHeader className="border-b p-3">
           <PopoverTitle>{t("project.ctxTitle")}</PopoverTitle>
           <PopoverDescription className="flex items-center gap-1.5 text-xs">

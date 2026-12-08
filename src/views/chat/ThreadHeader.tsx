@@ -3,7 +3,6 @@ import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "
 import { cn } from "cn";
 import { useScrollerHeightVar } from "@/hooks/useScrollerHeightVar";
 import { ContextMeter } from "@/components/chat/ContextMeter";
-import { ContextIndicator } from "@/components/context/ContextIndicator";
 import { ExtensionsIndicator } from "@/components/extensions/ExtensionsIndicator";
 import {
   Archive,
@@ -318,7 +317,6 @@ export const ThreadHeader = memo(function ThreadHeader({
             projectId={linkedProjectId}
             device={device}
           />
-          {live.hasContext && <ContextIndicator threadId={threadId} projectId={live.projectId} />}
           {statusMeta.active && (
             <Button
               variant="outline"
