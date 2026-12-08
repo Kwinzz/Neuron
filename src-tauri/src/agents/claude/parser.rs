@@ -28,6 +28,31 @@ fn xml_tag(block: &str, name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// Shell command that stops processes (`Stop-Process`, `taskkill`, `kill`, `pkill`, `killall`, `Stop-Job`).
+fn looks_like_kill(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '{' | '}' | '`' | '"' | '\''))
+        .map(str::to_ascii_lowercase)
+        .any(|w| {
+            matches!(
+                w.as_str(),
+                "stop-process" | "taskkill" | "taskkill.exe" | "kill" | "pkill" | "killall" | "stop-job"
+            )
+        })
+}
+
+/// "exit code N" where N means the process was killed (SIGINT / SIGKILL / SIGTERM, Ctrl+C on Windows, -1).
+fn killed_exit_code(summary: &str) -> bool {
+    let lower = summary.to_ascii_lowercase();
+    let Some(pos) = lower.find("exit code") else { return false };
+    let code: String = lower[pos + "exit code".len()..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    matches!(code.as_str(), "130" | "137" | "143" | "-1" | "3221225786" | "0xc000013a")
+}
+
 /// Extract all `<task-notification>…</task-notification>` blocks from a message text.
 pub fn parse_task_notifications(text: &str) -> Vec<ParsedTaskNotification> {
     const OPEN: &str = "<task-notification>";
@@ -113,6 +138,9 @@ pub struct ClaudeParser {
     task_to_tool: HashMap<String, String>,
     /// Pending `KillShell`/`TaskStop` tool calls: `tool_use_id` → target `task_id` / `shell_id`.
     stop_tools: HashMap<String, String>,
+    /// Background tasks running when the agent ran a kill command (`Stop-Process`, `kill`, `taskkill`…): a `failed`
+    /// notification for them is a stop, not an error.
+    kill_requested: HashSet<String>,
     /// Pending top-level `TaskCreate` calls: `tool_use_id` → input metadata (carries `activeForm`).
     task_creates: HashMap<String, PendingTaskCreate>,
     /// Pending top-level `TaskUpdate` calls: `tool_use_id` → input metadata.
@@ -313,11 +341,17 @@ impl ClaudeParser {
                 self.task_to_tool.retain(|_, t| *t != tool_call_id);
                 self.background_tools.remove(&tool_call_id);
                 self.tool_task_ids.remove(&tool_call_id);
+                let summary = s(v, "summary");
+                let status = self.final_status(
+                    &tool_call_id,
+                    BackgroundTaskStatus::parse(s(v, "status").as_deref()),
+                    summary.as_deref(),
+                );
                 finished.push(AdapterEvent::BackgroundTaskFinished {
                     tool_call_id: Some(tool_call_id.clone()),
                     task_id,
-                    status: BackgroundTaskStatus::parse(s(v, "status").as_deref()),
-                    summary: s(v, "summary"),
+                    status,
+                    summary,
                     output_file: s(v, "output_file"),
                     from_notification: true,
                 });
@@ -532,6 +566,18 @@ impl ClaudeParser {
                             }
                         }
                     }
+                    if matches!(name.as_str(), "Bash" | "PowerShell")
+                        && s(&input, "command").is_some_and(|c| looks_like_kill(&c))
+                    {
+                        let running: Vec<String> = self
+                            .task_to_tool
+                            .values()
+                            .chain(self.background_tools.iter())
+                            .chain(self.tool_task_ids.keys())
+                            .cloned()
+                            .collect();
+                        self.kill_requested.extend(running);
+                    }
                     if matches!(name.as_str(), "KillShell" | "TaskStop") {
                         if let Some(target) = input
                             .get("task_id")
@@ -598,6 +644,22 @@ impl ClaudeParser {
         out
     }
 
+    /// A `failed` background task the agent killed itself (kill command, or an exit code meaning "killed by a
+    /// signal") is reported as stopped.
+    fn final_status(
+        &mut self,
+        tool_call_id: &str,
+        status: BackgroundTaskStatus,
+        summary: Option<&str>,
+    ) -> BackgroundTaskStatus {
+        let kill_requested = self.kill_requested.remove(tool_call_id);
+        if status == BackgroundTaskStatus::Failed && (kill_requested || summary.is_some_and(killed_exit_code)) {
+            BackgroundTaskStatus::Killed
+        } else {
+            status
+        }
+    }
+
     fn on_user(&mut self, v: &Value) -> Vec<AdapterEvent> {
         let Some(raw_content) = v.get("message").and_then(|m| m.get("content")) else {
             return Vec::new();
@@ -634,10 +696,11 @@ impl ClaudeParser {
                         self.task_to_tool.retain(|_, t| *t != tool_call_id);
                         self.background_tools.remove(&tool_call_id);
                         self.tool_task_ids.remove(&tool_call_id);
+                        let status = self.final_status(&tool_call_id, n.status, n.summary.as_deref());
                         Some(AdapterEvent::BackgroundTaskFinished {
                             tool_call_id: Some(tool_call_id),
                             task_id: n.task_id,
-                            status: n.status,
+                            status,
                             summary: n.summary,
                             output_file: n.output_file,
                             from_notification: true,
@@ -967,6 +1030,27 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
+mod kill_tests {
+    use super::{killed_exit_code, looks_like_kill};
+
+    #[test]
+    fn recognises_kill_commands_and_exit_codes() {
+        assert!(looks_like_kill(
+            "Get-CimInstance Win32_Process | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+        ));
+        assert!(looks_like_kill("taskkill /PID 1234 /T /F"));
+        assert!(looks_like_kill("kill -9 $(cat pid)"));
+        assert!(looks_like_kill("pkill -f vite"));
+        assert!(!looks_like_kill("cargo test kill_tests"));
+        assert!(!looks_like_kill("grep -n skill src"));
+        assert!(killed_exit_code("Command failed with exit code 137"));
+        assert!(killed_exit_code("exit code 3221225786"));
+        assert!(!killed_exit_code("Build failed (exit code 1)"));
+        assert!(!killed_exit_code("failed with exit code 127"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1101,6 +1185,19 @@ mod tests {
                 ..
             }]
         ));
+
+        // A task killed by the agent's own command (`Stop-Process`…) reports `failed`: it is a stop.
+        let _ = p.feed(r#"{"type":"assistant","message":{"id":"m9","content":[{"type":"tool_use","id":"toolu_dev","name":"Bash","input":{"command":"npm run dev","run_in_background":true}}]}}"#);
+        let _ = p.feed(r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_dev","type":"tool_result","content":"Command running in background with ID: t4.","is_error":false}]}}"#);
+        let _ = p.feed(r#"{"type":"assistant","message":{"id":"m10","content":[{"type":"tool_use","id":"toolu_kill","name":"PowerShell","input":{"command":"Get-Process neuron | Stop-Process -Force"}}]}}"#);
+        let stopped_by_cmd = p.feed(r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>t4</task-id>\n<tool-use-id>toolu_dev</tool-use-id>\n<status>failed</status>\n<summary>Background command failed with exit code 127</summary>\n</task-notification>"}}"#);
+        assert!(
+            matches!(
+                stopped_by_cmd.as_slice(),
+                [AdapterEvent::BackgroundTaskFinished { status: BackgroundTaskStatus::Killed, .. }]
+            ),
+            "{stopped_by_cmd:?}"
+        );
 
         // Already finished (or never seen): a repeated notification is ignored, never a second line.
         let again = p.feed(
