@@ -105,6 +105,7 @@ function fromSummary(s: ThreadSummary, previous?: LiveThread): LiveThread {
   const samePhase = previous !== undefined && STATUS[previous.status].active === active;
   return {
     ...s,
+    planAutoApprove: s.planAutoApprove ?? false,
     taskPlan: s.taskPlan ?? [],
     detail: samePhase ? previous.detail : null,
     runStartedAt: samePhase ? previous.runStartedAt : active ? s.updatedAt : s.createdAt,
@@ -142,6 +143,7 @@ export const useLive = create<LiveState>((set, get) => ({
                 model: s.model,
                 effort: s.effort,
                 permissionMode: s.permissionMode,
+                planAutoApprove: s.planAutoApprove ?? false,
                 cwd: s.cwd,
                 projectId: s.projectId,
                 projectName: s.projectName,
@@ -306,7 +308,7 @@ export const useLive = create<LiveState>((set, get) => ({
           }
           break;
         case "PermissionModeChanged":
-          next = { ...next, permissionMode: event.mode };
+          next = { ...next, permissionMode: event.mode, planAutoApprove: event.planAutoApprove ?? false };
           break;
         case "BackgroundTasksChanged":
           next = { ...next, backgroundTasks: event.running };

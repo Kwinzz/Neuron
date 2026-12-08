@@ -148,6 +148,7 @@ export function StartChatCard() {
           model: settings.model,
           effort: sanitizeEffort(deviceProviders, settings.agent, settings.model, settings.effort),
           permissionMode: settings.permissionMode,
+          planAutoApprove: settings.permissionMode === "plan" && Boolean(settings.planAutoApprove),
           title: null,
           projectId: resolvedProjectId,
           prompt,

@@ -72,6 +72,8 @@ struct ActiveSession {
     workspace: Option<crate::db::threads::WorkspaceRuntime>,
     /// Current permission mode (kept in sync for remote MCP `read_only` enforcement).
     permission_mode: String,
+    /// When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+    plan_auto_approve: bool,
     /// Unified diffs returned by remote `Write`/`Edit` tool calls, drained when `ToolCallResult` arrives.
     remote_changes: Vec<crate::agents::file_changes::FileChange>,
     /// Live task plan / steps reported by the agent for this chat.
@@ -339,6 +341,35 @@ fn marks_agent_working(event: &AdapterEvent) -> bool {
         | AdapterEvent::PermissionRequest { .. } => true,
         _ => false,
     }
+}
+
+/// Tools that always require an explicit interactive response from the user and must never be auto-approved.
+fn is_interactive_permission_tool(tool_name: &str) -> bool {
+    matches!(tool_name, "ExitPlanMode" | "AskUserQuestion")
+}
+
+/// Direct file-editing tools that Plan mode must never auto-approve silently.
+fn is_plan_protected_edit_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "Edit"
+            | "Write"
+            | "NotebookEdit"
+            | "MultiEdit"
+            | "mcp__neuron_remote__remote_write"
+            | "mcp__neuron_remote__remote_edit"
+    )
+}
+
+/// Whether Neuron should auto-approve a `PermissionRequest` for the session's current permission state.
+fn should_auto_approve_permission(permission_mode: &str, plan_auto_approve: bool, tool_name: &str) -> bool {
+    if is_interactive_permission_tool(tool_name) {
+        return false;
+    }
+    if permission_mode == "bypassPermissions" {
+        return true;
+    }
+    permission_mode == "plan" && plan_auto_approve && !is_plan_protected_edit_tool(tool_name)
 }
 
 impl AgentRegistry {
@@ -750,6 +781,7 @@ impl AgentRegistry {
                 idle_since: Instant::now(),
                 workspace: runtime.workspace.clone(),
                 permission_mode: runtime.permission_mode.clone(),
+                plan_auto_approve: runtime.permission_mode == "plan" && runtime.plan_auto_approve,
                 remote_changes: Vec::new(),
                 task_plan: match initial_plan {
                     Some((plan_id, tasks, new_turn)) => TaskPlanTracker::from_persisted(plan_id, tasks, new_turn),
@@ -818,25 +850,82 @@ impl AgentRegistry {
         Ok(())
     }
 
-    /// Switch a running Claude Code session's permission mode without restarting it. False when there is no
-    /// live session that can do it (the caller then restarts it with the new mode).
-    pub fn set_mode_live(&self, thread_id: &str, agent: AgentKind, mode: &str) -> bool {
+    /// Switch a running Claude Code session's permission mode (and/or `plan_auto_approve`) without restarting it.
+    /// False when there is no live session that can apply the change without a restart.
+    pub fn set_mode_live(
+        &self,
+        events: &dyn EventSink,
+        thread_id: &str,
+        agent: AgentKind,
+        mode: &str,
+        plan_auto_approve: bool,
+    ) -> bool {
         if agent != AgentKind::ClaudeCode {
             return false;
         }
-        let mut sessions = self.lock();
-        match sessions.get_mut(thread_id) {
-            // Cross-device chats compute `--allowedTools` from permission_mode at spawn: restart cleanly on mode switch.
-            Some(s)
-                if !s.stale
-                    && s.workspace.is_none()
-                    && s.commands.send(SessionCommand::SetMode(mode.to_string())).is_ok() =>
-            {
-                s.permission_mode = mode.to_string();
-                true
+        let plan_auto_approve = mode == "plan" && plan_auto_approve;
+        let mut auto_resolved: Vec<String> = Vec::new();
+        let applied = {
+            let mut sessions = self.lock();
+            match sessions.get_mut(thread_id) {
+                Some(s) if !s.stale => {
+                    let mode_changed = s.permission_mode != mode;
+                    // Cross-device chats compute `--allowedTools` from permission_mode at spawn: restart cleanly
+                    // when permission_mode itself changes; toggling plan_auto_approve inside Plan stays live.
+                    if mode_changed {
+                        if s.workspace.is_some() {
+                            return false;
+                        }
+                        if s.commands.send(SessionCommand::SetMode(mode.to_string())).is_err() {
+                            return false;
+                        }
+                        s.permission_mode = mode.to_string();
+                    }
+                    s.plan_auto_approve = plan_auto_approve;
+
+                    // Auto-resolve pending non-interactive requests now covered by the updated mode.
+                    let eligible_ids: Vec<String> = s
+                        .pending
+                        .iter()
+                        .filter(|(_, (tool_name, _))| {
+                            should_auto_approve_permission(&s.permission_mode, s.plan_auto_approve, tool_name)
+                        })
+                        .map(|(req_id, _)| req_id.clone())
+                        .collect();
+                    let mut last_activity: Option<(ThreadStatus, Option<String>)> = None;
+                    for req_id in eligible_ids {
+                        if let Some((tool_name, input)) = s.pending.remove(&req_id) {
+                            let activity = tool_activity(&tool_name, &input);
+                            if s.commands
+                                .send(SessionCommand::Permission(PermissionDecision {
+                                    request_id: req_id.clone(),
+                                    allow: true,
+                                    input,
+                                    message: None,
+                                    mode: None,
+                                }))
+                                .is_ok()
+                            {
+                                last_activity = Some(activity);
+                                auto_resolved.push(req_id);
+                            }
+                        }
+                    }
+                    if !auto_resolved.is_empty()
+                        && s.pending.is_empty()
+                        && let Some((status, detail)) = last_activity
+                    {
+                        let _ = s.inject.send(AdapterEvent::Status { status, detail });
+                    }
+                    true
+                }
+                _ => false,
             }
-            _ => false,
+        };
+        for request_id in auto_resolved {
+            emit_event(events, thread_id, AgentEvent::PermissionResolved { request_id, allow: true });
         }
+        applied
     }
 
     /// Stop the current turn: interrupt, then kill the process tree if it doesn't comply in time.
@@ -1247,12 +1336,21 @@ impl AgentRegistry {
                     }
                 }
                 AdapterEvent::ModeChanged(mode) => {
-                    if let Some(s) = self.lock().get_mut(&id) {
-                        s.permission_mode = mode.clone();
-                    }
+                    let plan_auto_approve = {
+                        let mut sessions = self.lock();
+                        if let Some(s) = sessions.get_mut(&id) {
+                            let next_auto =
+                                mode == "plan" && (s.plan_auto_approve || s.permission_mode == "bypassPermissions");
+                            s.permission_mode = mode.clone();
+                            s.plan_auto_approve = next_auto;
+                            next_auto
+                        } else {
+                            false
+                        }
+                    };
                     let (tid, m) = (id.clone(), mode.clone());
-                    persist!(move |c| threads::set_permission_mode(c, &tid, &m));
-                    emit(sink, &id, AgentEvent::PermissionModeChanged { mode });
+                    persist!(move |c| threads::set_permission_mode(c, &tid, &m, plan_auto_approve));
+                    emit(sink, &id, AgentEvent::PermissionModeChanged { mode, plan_auto_approve });
                 }
                 AdapterEvent::TextDelta { item_id, channel, text } => {
                     emit(sink, &id, AgentEvent::MessageDelta { message_id: item_id, channel, text });
@@ -1685,6 +1783,25 @@ impl AgentRegistry {
                     }
                 }
                 AdapterEvent::PermissionRequest { request_id, tool_name, description, input, .. } => {
+                    let auto_approved = {
+                        let sessions = self.lock();
+                        sessions.get(&id).is_some_and(|s| {
+                            should_auto_approve_permission(&s.permission_mode, s.plan_auto_approve, &tool_name)
+                                && s.commands
+                                    .send(SessionCommand::Permission(PermissionDecision {
+                                        request_id: request_id.clone(),
+                                        allow: true,
+                                        input: input.clone(),
+                                        message: None,
+                                        mode: None,
+                                    }))
+                                    .is_ok()
+                        })
+                    };
+                    if auto_approved {
+                        tracing::debug!(thread = %id, tool = %tool_name, "auto-approved permission in plan/bypass mode");
+                        continue;
+                    }
                     if let Some(s) = self.lock().get_mut(&id) {
                         s.pending.insert(request_id.clone(), (tool_name.clone(), input.clone()));
                     }
@@ -2218,6 +2335,7 @@ mod tests {
                 idle_since: Instant::now(),
                 workspace: None,
                 permission_mode: "manual".into(),
+                plan_auto_approve: false,
                 remote_changes: Vec::new(),
                 task_plan: TaskPlanTracker::default(),
                 mcp_token: None,
@@ -2350,6 +2468,7 @@ mod tests {
                 idle_since: Instant::now() - Duration::from_secs(600),
                 workspace: None,
                 permission_mode: "manual".into(),
+                plan_auto_approve: false,
                 remote_changes: Vec::new(),
                 task_plan: TaskPlanTracker::default(),
                 mcp_token: None,
@@ -2362,6 +2481,7 @@ mod tests {
             model: None,
             cwd: Some(".".into()),
             permission_mode: "manual".into(),
+            plan_auto_approve: false,
             effort: None,
             session_ref: None,
             context: None,
@@ -2513,6 +2633,7 @@ mod tests {
             model: Some("claude-opus-5-5".into()),
             cwd: Some(".".into()),
             permission_mode: "manual".into(),
+            plan_auto_approve: false,
             effort: None,
             session_ref: None,
             context: None,
@@ -2613,6 +2734,7 @@ mod tests {
             model: None,
             cwd: Some(".".into()),
             permission_mode: "manual".into(),
+            plan_auto_approve: false,
             effort: None,
             session_ref: None,
             context: None,
@@ -2716,6 +2838,7 @@ mod tests {
                 idle_since: Instant::now(),
                 workspace: None,
                 permission_mode: "manual".into(),
+                plan_auto_approve: false,
                 remote_changes: Vec::new(),
                 task_plan: TaskPlanTracker::default(),
                 mcp_token: None,
@@ -2728,6 +2851,7 @@ mod tests {
             model: None,
             cwd: Some(".".into()),
             permission_mode: "manual".into(),
+            plan_auto_approve: false,
             effort: None,
             session_ref: None,
             context: None,
@@ -2878,6 +3002,7 @@ mod tests {
                 idle_since: Instant::now(),
                 workspace: None,
                 permission_mode: "manual".into(),
+                plan_auto_approve: false,
                 remote_changes: Vec::new(),
                 task_plan: TaskPlanTracker::default(),
                 mcp_token: None,
@@ -2890,6 +3015,7 @@ mod tests {
             model: None,
             cwd: Some(".".into()),
             permission_mode: "manual".into(),
+            plan_auto_approve: false,
             effort: None,
             session_ref: None,
             context: None,
@@ -3046,6 +3172,7 @@ mod tests {
                 idle_since: Instant::now(),
                 workspace: None,
                 permission_mode: "manual".into(),
+                plan_auto_approve: false,
                 remote_changes: Vec::new(),
                 task_plan: crate::agents::task_plan::TaskPlanTracker::default(),
                 mcp_token: None,
@@ -3147,5 +3274,241 @@ mod tests {
         assert!(is_missing_session_error("no rollout found for session"));
         assert!(!is_missing_session_error("working folder not found: /tmp/foo"));
         assert!(!is_missing_session_error("file not found"));
+    }
+
+    #[test]
+    fn plan_auto_approve_rules() {
+        // Plan mode with plan_auto_approve: allows inspection tools (Bash, MCP, WebFetch), keeps edits & interactive tools prompted.
+        assert!(should_auto_approve_permission("plan", true, "Bash"));
+        assert!(should_auto_approve_permission("plan", true, "WebFetch"));
+        assert!(should_auto_approve_permission("plan", true, "mcp__neuron__neuron_chats"));
+        assert!(!should_auto_approve_permission("plan", true, "ExitPlanMode"));
+        assert!(!should_auto_approve_permission("plan", true, "AskUserQuestion"));
+        assert!(!should_auto_approve_permission("plan", true, "Edit"));
+        assert!(!should_auto_approve_permission("plan", true, "Write"));
+        assert!(!should_auto_approve_permission("plan", true, "NotebookEdit"));
+        assert!(!should_auto_approve_permission("plan", true, "MultiEdit"));
+        assert!(!should_auto_approve_permission("plan", true, "mcp__neuron_remote__remote_write"));
+        assert!(!should_auto_approve_permission("plan", true, "mcp__neuron_remote__remote_edit"));
+
+        // Plan mode without plan_auto_approve: never auto-approves.
+        assert!(!should_auto_approve_permission("plan", false, "Bash"));
+        assert!(!should_auto_approve_permission("manual", true, "Bash"));
+
+        // Full bypass: auto-approves all non-interactive tools, never ExitPlanMode / AskUserQuestion.
+        assert!(should_auto_approve_permission("bypassPermissions", false, "Bash"));
+        assert!(should_auto_approve_permission("bypassPermissions", false, "Edit"));
+        assert!(!should_auto_approve_permission("bypassPermissions", false, "ExitPlanMode"));
+        assert!(!should_auto_approve_permission("bypassPermissions", false, "AskUserQuestion"));
+    }
+
+    #[test]
+    fn set_mode_live_auto_resolves_pending_permissions() {
+        use crate::events::EventSink;
+
+        struct Collector(Mutex<Vec<Value>>);
+        impl EventSink for Collector {
+            fn emit_value(&self, channel: &str, payload: Value) {
+                if channel == AGENT_EVENT_CHANNEL {
+                    self.0.lock().unwrap().push(payload);
+                }
+            }
+        }
+
+        let registry = AgentRegistry::new(None, Arc::new(crate::control::ControlAuth::new()));
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let (inject, mut injected) = mpsc::unbounded_channel();
+        let mut pending = HashMap::new();
+        pending.insert("r_bash".into(), ("Bash".into(), json!({"command": "ls -la"})));
+        pending.insert("r_exit".into(), ("ExitPlanMode".into(), json!({"plan": "1. Do X"})));
+        registry.lock().insert(
+            "t".into(),
+            ActiveSession {
+                commands,
+                pid: None,
+                turn_pid: None,
+                subagents: SubagentTracker::default(),
+                bg_tasks: HashMap::new(),
+                generation: 1,
+                pending,
+                inject,
+                stop_requested: false,
+                shutdown_requested: false,
+                stale: false,
+                busy: true,
+                turn_started: None,
+                idle_since: Instant::now(),
+                workspace: None,
+                permission_mode: "plan".into(),
+                plan_auto_approve: false,
+                remote_changes: Vec::new(),
+                task_plan: TaskPlanTracker::default(),
+                mcp_token: None,
+            },
+        );
+        let sink = Collector(Mutex::new(Vec::new()));
+
+        // Staying in Plan while enabling plan_auto_approve: no SetMode resent, Bash auto-approved, ExitPlanMode stays pending.
+        assert!(registry.set_mode_live(&sink, "t", AgentKind::ClaudeCode, "plan", true));
+        assert!(matches!(sent.try_recv(), Ok(SessionCommand::Permission(d)) if d.allow && d.request_id == "r_bash"));
+        assert!(sent.try_recv().is_err());
+        // ExitPlanMode is still pending, so status does not resume yet.
+        assert!(injected.try_recv().is_err());
+        let events = sink.0.lock().unwrap().clone();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"]["kind"], "PermissionResolved");
+        assert_eq!(events[0]["event"]["requestId"], "r_bash");
+        assert_eq!(events[0]["event"]["allow"], true);
+
+        // Now add another Bash while ExitPlanMode is removed, and switch to bypassPermissions: resumes status.
+        {
+            let mut lock = registry.lock();
+            let s = lock.get_mut("t").unwrap();
+            s.pending.remove("r_exit");
+            s.pending.insert("r_bash2".into(), ("Bash".into(), json!({"command": "cargo test"})));
+        }
+        assert!(registry.set_mode_live(&sink, "t", AgentKind::ClaudeCode, "bypassPermissions", false));
+        assert!(matches!(sent.try_recv(), Ok(SessionCommand::SetMode(m)) if m == "bypassPermissions"));
+        assert!(matches!(sent.try_recv(), Ok(SessionCommand::Permission(d)) if d.allow && d.request_id == "r_bash2"));
+        assert!(matches!(
+            injected.try_recv(),
+            Ok(AdapterEvent::Status { status: ThreadStatus::Running, detail: Some(d) }) if d == "cargo test"
+        ));
+    }
+
+    #[tokio::test]
+    async fn pump_auto_approves_plan_inspection_but_prompts_exit_plan_and_edits() {
+        use crate::events::EventSink;
+        use crate::state::{AppPaths, AppState};
+
+        struct Collector(Mutex<Vec<Value>>);
+        impl EventSink for Collector {
+            fn emit_value(&self, channel: &str, payload: Value) {
+                if channel == AGENT_EVENT_CHANNEL {
+                    self.0.lock().unwrap().push(payload);
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("neuron-plan-auto-{}", uuid::Uuid::new_v4().simple()));
+        let paths = AppPaths {
+            data_dir: dir.clone(),
+            db_path: dir.join("neuron.db"),
+            neuron_home: dir.join(".neuron"),
+            memory_file: dir.join(".neuron").join("memory.md"),
+        };
+        let sink = Arc::new(Collector(Mutex::new(Vec::new())));
+        let state = Arc::new(AppState::open(paths, sink.clone(), Instant::now()).unwrap());
+        state
+            .db
+            .call(|c| {
+                c.execute(
+                    "INSERT INTO threads (id, agent, title, status, created_at, updated_at, cwd, permission_mode, plan_auto_approve)
+                     VALUES ('tp_auto', 'claude_code', 'Plan Auto', 'thinking', 1, 1, '.', 'plan', 1)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let (inj_tx, inj_rx) = mpsc::unbounded_channel();
+        state.agents.lock().insert(
+            "tp_auto".into(),
+            ActiveSession {
+                commands: cmd_tx,
+                pid: None,
+                turn_pid: None,
+                subagents: SubagentTracker::default(),
+                bg_tasks: HashMap::new(),
+                generation: 1,
+                pending: HashMap::new(),
+                inject: inj_tx,
+                stop_requested: false,
+                shutdown_requested: false,
+                stale: false,
+                busy: true,
+                turn_started: Some(Instant::now()),
+                idle_since: Instant::now(),
+                workspace: None,
+                permission_mode: "plan".into(),
+                plan_auto_approve: true,
+                remote_changes: Vec::new(),
+                task_plan: TaskPlanTracker::default(),
+                mcp_token: None,
+            },
+        );
+        let rt = ThreadRuntime {
+            id: "tp_auto".into(),
+            agent: AgentKind::ClaudeCode,
+            project_id: None,
+            model: None,
+            cwd: Some(".".into()),
+            permission_mode: "plan".into(),
+            plan_auto_approve: true,
+            effort: None,
+            session_ref: None,
+            context: None,
+            title: "Plan Auto".into(),
+            workspace: None,
+            context_tokens: None,
+            context_window: None,
+            context_compacted_at: None,
+        };
+        let pump_handle = tokio::spawn(Arc::clone(&state.agents).pump(Arc::clone(&state), rt, ev_rx, inj_rx, 1, None));
+
+        // 1. Bash request in Plan + plan_auto_approve → auto-approved immediately, never emitted to UI.
+        ev_tx
+            .send(AdapterEvent::PermissionRequest {
+                request_id: "req_bash".into(),
+                tool_name: "Bash".into(),
+                description: "List files".into(),
+                input: json!({"command": "ls"}),
+                tool_use_id: None,
+            })
+            .unwrap();
+        // 2. Edit request in Plan + plan_auto_approve → NOT auto-approved, emitted to UI.
+        ev_tx
+            .send(AdapterEvent::PermissionRequest {
+                request_id: "req_edit".into(),
+                tool_name: "Edit".into(),
+                description: "Edit file".into(),
+                input: json!({"file_path": "a.rs"}),
+                tool_use_id: None,
+            })
+            .unwrap();
+        // 3. ExitPlanMode → NOT auto-approved, emitted to UI.
+        ev_tx
+            .send(AdapterEvent::PermissionRequest {
+                request_id: "req_exit".into(),
+                tool_name: "ExitPlanMode".into(),
+                description: "Exit plan".into(),
+                input: json!({"plan": "Step 1"}),
+                tool_use_id: None,
+            })
+            .unwrap();
+        drop(ev_tx);
+        pump_handle.await.unwrap();
+
+        // Only Bash was auto-approved on stdin.
+        assert!(
+            matches!(cmd_rx.try_recv(), Ok(SessionCommand::Permission(d)) if d.allow && d.request_id == "req_bash")
+        );
+        assert!(cmd_rx.try_recv().is_err());
+
+        // UI received PermissionRequest for Edit and ExitPlanMode, never for Bash.
+        let perm_ids: Vec<String> = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e["event"]["kind"] == "PermissionRequest")
+            .filter_map(|e| e["event"]["requestId"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(perm_ids, vec!["req_edit".to_string(), "req_exit".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

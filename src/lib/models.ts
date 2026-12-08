@@ -148,4 +148,6 @@ export interface ChatSettings {
   model: string | null;
   effort: string | null;
   permissionMode: string;
+  /** When `permissionMode === "plan"`, auto-approve non-interactive inspection tools (Claude Code). */
+  planAutoApprove?: boolean;
 }

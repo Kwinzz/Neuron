@@ -221,8 +221,12 @@ pub enum AgentEvent {
     TurnSummary { outcome: crate::agents::summary::TurnOutcome, summary: String },
     /// The chat's title changed (renamed by the user or auto-titled from the agent's first answer).
     ThreadTitleChanged { title: String },
-    /// The chat's permission mode changed on the agent side (plan approved, `EnterPlanMode`...).
-    PermissionModeChanged { mode: String },
+    /// The chat's permission mode changed (agent-initiated or live settings update).
+    PermissionModeChanged {
+        mode: String,
+        #[serde(default)]
+        plan_auto_approve: bool,
+    },
     /// Error reported by the adapter or the process. `fatal` ends the thread.
     ThreadError {
         message: String,

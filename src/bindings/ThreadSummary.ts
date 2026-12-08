@@ -14,6 +14,10 @@ tokens: number, costUsd: number,
  */
 cwd: string | null, permissionMode: string, 
 /**
+ * When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+ */
+planAutoApprove: boolean, 
+/**
  * Reasoning effort (None = CLI default).
  */
 effort: string | null, 

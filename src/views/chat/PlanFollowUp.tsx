@@ -19,7 +19,12 @@ export const PlanFollowUp = memo(function PlanFollowUp({ threadId }: { threadId:
     if (!thread || busy) return;
     setBusy(true);
     try {
-      const summary = await ipc.updateThreadSettings(threadId, { model: thread.model, effort: thread.effort, permissionMode });
+      const summary = await ipc.updateThreadSettings(threadId, {
+        model: thread.model,
+        effort: thread.effort,
+        permissionMode,
+        planAutoApprove: false,
+      });
       useLive.getState().hydrate([summary]);
       await useChat.getState().send(threadId, t("chat.runPlanPrompt"));
     } catch (err) {

@@ -58,6 +58,9 @@ pub struct ThreadSummary {
     /// Working directory of the agent process.
     pub cwd: Option<String>,
     pub permission_mode: String,
+    /// When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+    #[serde(default)]
+    pub plan_auto_approve: bool,
     /// Reasoning effort (None = CLI default).
     pub effort: Option<String>,
     /// A project context was injected when the chat was created.
@@ -90,7 +93,7 @@ const SELECT: &str = "SELECT t.id, t.project_id, p.name, t.agent, t.model, t.tit
             COALESCE(u.tokens, 0), COALESCE(u.cost, 0.0), t.cwd, t.permission_mode, t.effort, t.context IS NOT NULL,
             t.workspace_device, t.workspace_device_name, t.workspace_cwd, t.workspace_project_id,
             t.workspace_project_name, t.workspace_os, t.context_tokens, t.context_window, t.context_compacted_at,
-            t.task_plan_json
+            t.task_plan_json, t.plan_auto_approve
      FROM threads t
      LEFT JOIN projects p ON p.id = t.project_id
      LEFT JOIN (SELECT thread_id, SUM(input_tokens + output_tokens) AS tokens, SUM(cost_usd) AS cost
@@ -131,6 +134,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
         cost_usd: row.get(13)?,
         cwd: row.get(14)?,
         permission_mode: row.get(15)?,
+        plan_auto_approve: row.get::<_, i64>(28)? != 0,
         effort: row.get(16)?,
         has_context: row.get(17)?,
         workspace,
@@ -170,6 +174,7 @@ pub struct ThreadRuntime {
     pub model: Option<String>,
     pub cwd: Option<String>,
     pub permission_mode: String,
+    pub plan_auto_approve: bool,
     pub effort: Option<String>,
     pub session_ref: Option<String>,
     /// Frozen project context (markdown) injected into this chat.
@@ -189,6 +194,7 @@ pub struct NewThread<'a> {
     pub title: &'a str,
     pub cwd: &'a str,
     pub permission_mode: &'a str,
+    pub plan_auto_approve: bool,
     pub effort: Option<&'a str>,
     pub context: Option<&'a crate::context::ContextBundle>,
     pub workspace: Option<&'a WorkspaceRuntime>,
@@ -200,10 +206,10 @@ pub fn create(conn: &Connection, t: &NewThread<'_>) -> AppResult<()> {
     let title_source = if t.title.trim().is_empty() { "prompt" } else { "user" };
     conn.execute(
         "INSERT INTO threads (id, project_id, agent, model, title, title_source, status, created_at, updated_at, cwd,
-                              permission_mode, effort, context, context_sources, workspace_device,
+                              permission_mode, plan_auto_approve, effort, context, context_sources, workspace_device,
                               workspace_device_name, workspace_cwd, workspace_project_id, workspace_project_name,
                               workspace_grant_id, workspace_os)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'idle', ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         rusqlite::params![
             t.id,
             t.project_id,
@@ -214,6 +220,7 @@ pub fn create(conn: &Connection, t: &NewThread<'_>) -> AppResult<()> {
             t.now,
             t.cwd,
             t.permission_mode,
+            i64::from(t.permission_mode == "plan" && t.plan_auto_approve),
             t.effort,
             t.context.map(|c| c.markdown.as_str()),
             t.context.map(|c| serde_json::to_string(&c.sources)).transpose()?,
@@ -233,7 +240,8 @@ pub fn runtime(conn: &Connection, id: &str) -> AppResult<Option<ThreadRuntime>> 
     let mut stmt = conn.prepare_cached(
         "SELECT id, agent, project_id, model, cwd, permission_mode, session_ref, title, effort, context,
                 workspace_device, workspace_device_name, workspace_cwd, workspace_project_id, workspace_project_name,
-                workspace_grant_id, workspace_os, context_tokens, context_window, context_compacted_at
+                workspace_grant_id, workspace_os, context_tokens, context_window, context_compacted_at,
+                plan_auto_approve
          FROM threads WHERE id = ?1 AND deleted_at IS NULL",
     )?;
     Ok(stmt
@@ -248,6 +256,7 @@ pub fn runtime(conn: &Connection, id: &str) -> AppResult<Option<ThreadRuntime>> 
                 model: r.get(3)?,
                 cwd: r.get(4)?,
                 permission_mode: r.get(5)?,
+                plan_auto_approve: r.get::<_, i64>(20)? != 0,
                 session_ref: r.get(6)?,
                 title: r.get(7)?,
                 effort: r.get(8)?,
@@ -343,10 +352,10 @@ pub fn set_agent_title(conn: &Connection, id: &str, title: &str) -> AppResult<bo
 
 /// Change model / effort / permission mode (applied when the session (re)starts).
 /// Mode switched by the agent itself (no restart).
-pub fn set_permission_mode(conn: &Connection, id: &str, mode: &str) -> AppResult<()> {
+pub fn set_permission_mode(conn: &Connection, id: &str, mode: &str, plan_auto_approve: bool) -> AppResult<()> {
     conn.execute(
-        "UPDATE threads SET permission_mode = ?2 WHERE id = ?1 AND deleted_at IS NULL",
-        rusqlite::params![id, mode],
+        "UPDATE threads SET permission_mode = ?2, plan_auto_approve = ?3 WHERE id = ?1 AND deleted_at IS NULL",
+        rusqlite::params![id, mode, i64::from(mode == "plan" && plan_auto_approve)],
     )?;
     Ok(())
 }
@@ -376,10 +385,11 @@ pub fn update_settings(
     model: Option<&str>,
     effort: Option<&str>,
     permission_mode: &str,
+    plan_auto_approve: bool,
 ) -> AppResult<()> {
     let n = conn.execute(
-        "UPDATE threads SET model = ?2, effort = ?3, permission_mode = ?4 WHERE id = ?1 AND deleted_at IS NULL",
-        rusqlite::params![id, model, effort, permission_mode],
+        "UPDATE threads SET model = ?2, effort = ?3, permission_mode = ?4, plan_auto_approve = ?5 WHERE id = ?1 AND deleted_at IS NULL",
+        rusqlite::params![id, model, effort, permission_mode, i64::from(permission_mode == "plan" && plan_auto_approve)],
     )?;
     if n == 0 {
         return Err(AppError::NotFound(format!("chat {id}")));
@@ -531,7 +541,7 @@ const SELECT_ONE: &str = "SELECT t.id, t.project_id, p.name, t.agent, t.model, t
             t.cwd, t.permission_mode, t.effort, t.context IS NOT NULL,
             t.workspace_device, t.workspace_device_name, t.workspace_cwd, t.workspace_project_id,
             t.workspace_project_name, t.workspace_os, t.context_tokens, t.context_window, t.context_compacted_at,
-            t.task_plan_json
+            t.task_plan_json, t.plan_auto_approve
      FROM threads t
      LEFT JOIN projects p ON p.id = t.project_id";
 
@@ -845,6 +855,7 @@ mod tests {
                     title: "",
                     cwd: ".",
                     permission_mode: "manual",
+                    plan_auto_approve: false,
                     effort: None,
                     context: None,
                     workspace: None,
@@ -870,6 +881,7 @@ mod tests {
                     title: "",
                     cwd: ".",
                     permission_mode: "manual",
+                    plan_auto_approve: false,
                     effort: None,
                     context: None,
                     workspace: None,
@@ -892,6 +904,7 @@ mod tests {
                     title: "Explicit title",
                     cwd: ".",
                     permission_mode: "manual",
+                    plan_auto_approve: false,
                     effort: None,
                     context: None,
                     workspace: None,

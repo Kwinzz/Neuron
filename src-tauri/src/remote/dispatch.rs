@@ -94,14 +94,14 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
                 }
                 _ => false,
             };
-            if anywhere || foreign_workspace || str_at("/input/permissionMode") == Some(BYPASS) { Full } else { Chat }
+            let bypass = str_at("/input/permissionMode") == Some(BYPASS)
+                || args.pointer("/input/planAutoApprove").and_then(Value::as_bool) == Some(true);
+            if anywhere || foreign_workspace || bypass { Full } else { Chat }
         }
         "update_thread_settings" => {
-            if str_at("/settings/permissionMode") == Some(BYPASS) {
-                Full
-            } else {
-                Chat
-            }
+            let bypass = str_at("/settings/permissionMode") == Some(BYPASS)
+                || args.pointer("/settings/planAutoApprove").and_then(Value::as_bool) == Some(true);
+            if bypass { Full } else { Chat }
         }
         "respond_permission" => {
             if str_at("/mode") == Some(BYPASS) {
@@ -455,8 +455,20 @@ mod tests {
         assert_eq!(required_level("create_thread", &anywhere), Some(Full));
         let bypass = json!({"input": {"agent": "claude_code", "permissionMode": "bypassPermissions"}});
         assert_eq!(required_level("create_thread", &bypass), Some(Full));
+        let create_plan_bypass =
+            json!({"input": {"agent": "claude_code", "permissionMode": "plan", "planAutoApprove": true}});
+        assert_eq!(required_level("create_thread", &create_plan_bypass), Some(Full));
+        let create_plan_normal =
+            json!({"input": {"agent": "claude_code", "permissionMode": "plan", "planAutoApprove": false}});
+        assert_eq!(required_level("create_thread", &create_plan_normal), Some(Chat));
         let settings = json!({"threadId": "t", "settings": {"permissionMode": "bypassPermissions"}});
         assert_eq!(required_level("update_thread_settings", &settings), Some(Full));
+        let settings_plan_bypass =
+            json!({"threadId": "t", "settings": {"permissionMode": "plan", "planAutoApprove": true}});
+        assert_eq!(required_level("update_thread_settings", &settings_plan_bypass), Some(Full));
+        let settings_plan_normal =
+            json!({"threadId": "t", "settings": {"permissionMode": "plan", "planAutoApprove": false}});
+        assert_eq!(required_level("update_thread_settings", &settings_plan_normal), Some(Chat));
         let plan = json!({"threadId": "t", "requestId": "r", "allow": true, "mode": "acceptEdits"});
         assert_eq!(required_level("respond_permission", &plan), Some(Chat));
         let plan_bypass = json!({"threadId": "t", "requestId": "r", "allow": true, "mode": "bypassPermissions"});

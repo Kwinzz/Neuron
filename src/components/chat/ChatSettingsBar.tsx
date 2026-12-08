@@ -47,13 +47,29 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
 
   // Execution mode to come back to when leaving Plan (and shown by the permissions menu meanwhile).
   const plan = value.permissionMode === "plan";
-  const [execMode, setExecMode] = useState(plan ? "manual" : value.permissionMode);
+  const planBypass = plan && Boolean(value.planAutoApprove);
+  const [execMode, setExecMode] = useState(() =>
+    plan ? (planBypass ? "bypassPermissions" : "manual") : value.permissionMode,
+  );
   useEffect(() => {
-    if (value.permissionMode !== "plan") setExecMode(value.permissionMode);
-  }, [value.permissionMode]);
-  const shownMode = plan ? execMode : value.permissionMode;
+    if (value.permissionMode !== "plan") {
+      setExecMode(value.permissionMode);
+    } else if (value.planAutoApprove) {
+      setExecMode("bypassPermissions");
+    } else {
+      setExecMode((prev) => (prev === "bypassPermissions" ? "manual" : prev));
+    }
+  }, [value.permissionMode, value.planAutoApprove]);
+  const shownMode = plan ? (planBypass ? "bypassPermissions" : execMode) : value.permissionMode;
+  const bypassActive = (!plan && value.permissionMode === "bypassPermissions") || planBypass;
+  const deferredInPlan = plan && !planBypass;
 
-  const togglePlan = (next: boolean) => onChange({ ...value, permissionMode: next ? "plan" : execMode });
+  const togglePlan = (next: boolean) =>
+    onChange(
+      next
+        ? { ...value, permissionMode: "plan", planAutoApprove: execMode === "bypassPermissions" }
+        : { ...value, permissionMode: execMode, planAutoApprove: false },
+    );
   // Maj+Tab in the message box (latest props through a ref: the listener is registered once).
   const toggleRef = useRef(() => {});
   toggleRef.current = () => {
@@ -99,8 +115,13 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
               <Button
                 variant="ghost"
                 size="sm"
-                className={cn(TRIGGER, shownMode === "bypassPermissions" && "text-warn hover:text-warn")}
+                className={cn(
+                  TRIGGER,
+                  bypassActive && "text-warn hover:text-warn",
+                  deferredInPlan && "opacity-60 hover:opacity-100",
+                )}
                 disabled={disabled}
+                title={deferredInPlan ? t("chat.planModeTriggerHint") : undefined}
                 aria-label={t("chat.permissions")}
               >
                 <ShieldCheck className="size-3.5" />
@@ -112,7 +133,22 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
               <DropdownMenuLabel className="text-xs text-muted-foreground">{t("chat.permissions")}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={shownMode}
-                onValueChange={(v) => (plan ? setExecMode(v) : onChange({ ...value, permissionMode: v }))}
+                onValueChange={(v) => {
+                  if (plan) {
+                    if (v === "bypassPermissions") {
+                      if (!value.planAutoApprove) {
+                        onChange({ ...value, permissionMode: "plan", planAutoApprove: true });
+                      }
+                    } else {
+                      setExecMode(v);
+                      if (value.planAutoApprove) {
+                        onChange({ ...value, permissionMode: "plan", planAutoApprove: false });
+                      }
+                    }
+                  } else {
+                    onChange({ ...value, permissionMode: v, planAutoApprove: false });
+                  }
+                }}
               >
                 {EXEC_MODES.map((p) => (
                   <DropdownMenuRadioItem key={p.id} value={p.id} className="items-start py-1.5">
@@ -127,7 +163,7 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
                 <>
                   <DropdownMenuSeparator />
                   <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                    {t("chat.planModeActiveNote")}
+                    {t(planBypass ? "chat.planBypassActiveNote" : "chat.planModeActiveNote")}
                   </p>
                 </>
               )}

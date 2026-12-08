@@ -194,6 +194,7 @@ export function QuickLauncher() {
           model: choice.model,
           effort: sanitizeEffort(providers, agent, choice.model, choice.effort),
           permissionMode: defaults.permissionMode,
+          planAutoApprove: defaults.permissionMode === "plan" && Boolean(defaults.planAutoApprove),
           title: null,
           projectId: project?.id ?? null,
           prompt,

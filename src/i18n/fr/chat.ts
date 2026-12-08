@@ -141,6 +141,7 @@ const chat = {
   runAcceptEdits: "Exécuter en éditions auto",
   runAuto: "Exécuter en auto",
   runManual: "Exécuter en demandant",
+  runBypass: "Exécuter (tout autoriser)",
   keepPlanning: "Continuer à planifier",
   planApproved: "Plan approuvé",
   /** Appended to planApproved; `{mode}` = permission mode label, lowercased. */
@@ -235,9 +236,13 @@ const chat = {
   reasoningLevel: "Niveau de raisonnement",
   reasoning: "Raisonnement",
   byDefault: "Par défaut",
-  planModeActiveNote: "Mode Plan actif : ce choix s'applique quand tu repasses en Exécuter.",
+  planModeActiveNote: "Mode Plan actif : ce choix s'applique quand tu repasses en Exécuter (choisis « Tout autoriser » pour éviter les demandes pendant la planification).",
+  planBypassActiveNote: "Mode Plan + Tout autoriser : les outils d'inspection (Bash, MCP…) sont autorisés automatiquement ; les éditions et la validation du plan restent demandées.",
+  planModeTriggerHint: "Mode Plan actif : ce réglage s'applique au retour en Exécuter",
   // ThreadSettingsBar
   settingNotApplied: "Réglage non appliqué",
+  planBypassUnsupportedTitle: "« Tout autoriser » en mode Plan indisponible sur cet appareil",
+  planBypassUnsupportedDesc: "Mets à jour Neuron sur cet appareil distant pour auto-autoriser pendant la planification, ou repasse en Exécuter.",
   // ModeSwitch
   agentMode: "Mode de l'agent",
   modeRun: "Exécuter",

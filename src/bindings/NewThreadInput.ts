@@ -11,7 +11,11 @@ cwd: string | null, model: string | null,
 /**
  * Reasoning effort (low | medium | high | xhigh | max); None = CLI default.
  */
-effort: string | null, permissionMode: string | null, title: string | null, projectId: string | null, 
+effort: string | null, permissionMode: string | null, 
+/**
+ * When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+ */
+planAutoApprove: boolean, title: string | null, projectId: string | null, 
 /**
  * First message, sent right after creation.
  */

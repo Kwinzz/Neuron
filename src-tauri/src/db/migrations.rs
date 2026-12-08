@@ -23,6 +23,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0015_thread_task_plan", include_str!("../../migrations/0015_thread_task_plan.sql")),
     ("0016_subagent_graph", include_str!("../../migrations/0016_subagent_graph.sql")),
     ("0017_security_perf_subagent_model", include_str!("../../migrations/0017_security_perf_subagent_model.sql")),
+    ("0018_thread_plan_auto_approve", include_str!("../../migrations/0018_thread_plan_auto_approve.sql")),
 ];
 
 /// Schema version after all embedded migrations are applied.
@@ -217,7 +218,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
-        assert_eq!(LATEST_VERSION, 17);
+        assert_eq!(LATEST_VERSION, 18);
 
         let flags: (Option<i64>, Option<i64>, Option<i64>) = conn
             .query_row("SELECT pinned_at, archived_at, deleted_at FROM threads WHERE id = 't1'", [], |r| {
@@ -353,5 +354,26 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tool_calls_message'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(fk_idx, 1);
+    }
+
+    #[test]
+    fn migrates_v17_to_v18_thread_plan_auto_approve() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for (_, sql) in &MIGRATIONS[..17] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        conn.execute(
+            "INSERT INTO threads (id, agent, title, status, created_at, updated_at, permission_mode)
+             VALUES ('t1', 'claude_code', 'Plan chat', 'idle', 1, 1, 'plan')",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
+        let flag: i64 =
+            conn.query_row("SELECT plan_auto_approve FROM threads WHERE id = 't1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(flag, 0);
     }
 }

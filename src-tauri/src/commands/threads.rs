@@ -46,6 +46,9 @@ pub struct NewThreadInput {
     /// Reasoning effort (low | medium | high | xhigh | max); None = CLI default.
     pub effort: Option<String>,
     pub permission_mode: Option<String>,
+    /// When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+    #[serde(default)]
+    pub plan_auto_approve: bool,
     pub title: Option<String>,
     pub project_id: Option<String>,
     /// First message, sent right after creation.
@@ -67,6 +70,7 @@ pub(crate) async fn create_thread_inner(state: &Shared, input: NewThreadInput) -
     }
     let id = uuid::Uuid::new_v4().to_string();
     let mode = input.permission_mode.clone().unwrap_or_else(|| "manual".into());
+    let plan_auto_approve = mode == "plan" && input.plan_auto_approve;
     validate_settings(&mode, input.effort.as_deref(), input.model.as_deref())?;
 
     let app_settings = state.db.call(|c| crate::app_settings::load(c)).await?;
@@ -183,6 +187,7 @@ pub(crate) async fn create_thread_inner(state: &Shared, input: NewThreadInput) -
                         title: input.title.as_deref().map(str::trim).unwrap_or(""),
                         cwd: &cwd,
                         permission_mode: &mode,
+                        plan_auto_approve,
                         effort: input.effort.as_deref().filter(|e| !e.is_empty()),
                         context: context.as_ref(),
                         workspace: ws.as_ref(),
@@ -600,6 +605,9 @@ pub struct ThreadSettingsInput {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: String,
+    /// When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
+    #[serde(default)]
+    pub plan_auto_approve: bool,
 }
 
 pub(crate) async fn update_thread_settings_inner(
@@ -608,6 +616,7 @@ pub(crate) async fn update_thread_settings_inner(
     settings: ThreadSettingsInput,
 ) -> AppResult<ThreadSummary> {
     validate_settings(&settings.permission_mode, settings.effort.as_deref(), settings.model.as_deref())?;
+    let plan_auto_approve = settings.permission_mode == "plan" && settings.plan_auto_approve;
     let id = thread_id.clone();
     let before = {
         let id = thread_id.clone();
@@ -618,16 +627,38 @@ pub(crate) async fn update_thread_settings_inner(
         .call(move |c| {
             let model = settings.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
             let effort = settings.effort.as_deref().filter(|e| !e.is_empty());
-            threads::update_settings(c, &id, model, effort, &settings.permission_mode)?;
+            threads::update_settings(c, &id, model, effort, &settings.permission_mode, plan_auto_approve)?;
             threads::get(c, &id)?.ok_or_else(|| AppError::NotFound(id.clone()))
         })
         .await?;
-    // Only the permission mode changed: Claude Code switches it live, without restarting the session.
-    let mode_only = before.as_ref().is_some_and(|b| {
-        b.model == summary.model && b.effort == summary.effort && b.permission_mode != summary.permission_mode
+    let perm_changed = before.as_ref().is_some_and(|b| {
+        b.permission_mode != summary.permission_mode || b.plan_auto_approve != summary.plan_auto_approve
     });
-    if !(mode_only && state.agents.set_mode_live(&thread_id, summary.agent, &summary.permission_mode)) {
+    let model_or_effort_changed =
+        before.as_ref().is_some_and(|b| b.model != summary.model || b.effort != summary.effort);
+    // Only permission settings changed: Claude Code switches live without restarting the session.
+    if perm_changed && !model_or_effort_changed {
+        if !state.agents.set_mode_live(
+            state.events.as_ref(),
+            &thread_id,
+            summary.agent,
+            &summary.permission_mode,
+            summary.plan_auto_approve,
+        ) {
+            state.agents.mark_stale(&thread_id);
+        }
+    } else if model_or_effort_changed || perm_changed {
         state.agents.mark_stale(&thread_id);
+    }
+    if perm_changed {
+        crate::agents::registry::emit_event(
+            state.events.as_ref(),
+            &thread_id,
+            crate::agents::events::AgentEvent::PermissionModeChanged {
+                mode: summary.permission_mode.clone(),
+                plan_auto_approve: summary.plan_auto_approve,
+            },
+        );
     }
     Ok(summary)
 }

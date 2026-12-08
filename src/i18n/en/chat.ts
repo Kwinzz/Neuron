@@ -140,6 +140,7 @@ const chat: Translation<typeof fr> = {
   runAcceptEdits: "Run with auto-edit",
   runAuto: "Run in auto",
   runManual: "Run, asking first",
+  runBypass: "Run (allow everything)",
   keepPlanning: "Keep planning",
   planApproved: "Plan approved",
   planRunningIn: " · running in {mode}",
@@ -231,9 +232,13 @@ const chat: Translation<typeof fr> = {
   reasoningLevel: "Reasoning level",
   reasoning: "Reasoning",
   byDefault: "Default",
-  planModeActiveNote: "Plan mode is on: this applies when you switch back to Run.",
+  planModeActiveNote: "Plan mode is on: this applies when you switch back to Run (pick “Allow everything” to skip prompts while planning).",
+  planBypassActiveNote: "Plan mode + Allow everything: inspection tools (Bash, MCP…) are auto-approved; edits and plan approval still prompt.",
+  planModeTriggerHint: "Plan mode is on: this applies when you switch back to Run",
   // ThreadSettingsBar
   settingNotApplied: "Setting not applied",
+  planBypassUnsupportedTitle: "“Allow everything” in Plan mode is unavailable on this device",
+  planBypassUnsupportedDesc: "Update Neuron on that remote device to auto-approve while planning, or switch back to Run.",
   // ModeSwitch
   agentMode: "Agent mode",
   modeRun: "Run",

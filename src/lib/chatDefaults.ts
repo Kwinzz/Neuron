@@ -3,7 +3,13 @@ import type { ChatSettings } from "@/lib/models";
 
 /** Settings of the last new chat (shared by the « Nouveau chat » screen and the quick prompt window). */
 const DEFAULTS_KEY = "neuron.chatDefaults";
-const FALLBACK: ChatSettings = { agent: "claude_code", model: null, effort: null, permissionMode: "manual" };
+const FALLBACK: ChatSettings = {
+  agent: "claude_code",
+  model: null,
+  effort: null,
+  permissionMode: "manual",
+  planAutoApprove: false,
+};
 
 export function readChatDefaults(): ChatSettings {
   try {

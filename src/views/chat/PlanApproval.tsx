@@ -4,6 +4,7 @@ import type { ChatItem } from "@/bindings/ChatItem";
 import { Button } from "@/components/ui/button";
 import { permissionLabel } from "@/lib/models";
 import { useChat } from "@/stores/chat";
+import { useLive } from "@/stores/live";
 import { t } from "@/i18n";
 
 type PermissionItem = Extract<ChatItem, { kind: "permission" }>;
@@ -15,14 +16,18 @@ const RUN_MODES = [
   { mode: "manual", label: "chat.runManual", primary: false },
 ] as const;
 
+const BYPASS_RUN_MODE = { mode: "bypassPermissions", label: "chat.runBypass", primary: false } as const;
+
 /**
  * Approval of a Claude plan (`ExitPlanMode` permission). Approving switches the session's mode and Claude
  * starts executing right away; « Continuer à planifier » keeps Plan mode (type the changes in the composer).
  */
 export const PlanApproval = memo(function PlanApproval({ item, threadId }: { item: PermissionItem; threadId: string }) {
   const [chosen, setChosen] = useState<string | null>(null);
+  const planAutoApprove = useLive((s) => s.threads[threadId]?.planAutoApprove ?? false);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const pending = item.state === "pending" && chosen === null;
+  const modes = planAutoApprove ? [...RUN_MODES, BYPASS_RUN_MODE] : RUN_MODES;
 
   useEffect(() => {
     if (!pending) return;
@@ -67,12 +72,13 @@ export const PlanApproval = memo(function PlanApproval({ item, threadId }: { ite
     >
       <p className="text-sm text-foreground">{t("chat.runThisPlan")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        {RUN_MODES.map((r) => (
+        {modes.map((r) => (
           <Button
             key={r.mode}
             ref={r.primary ? primaryRef : undefined}
             size="sm"
             variant={r.primary ? "default" : "outline"}
+            className={r.mode === "bypassPermissions" ? "text-warn hover:text-warn" : undefined}
             onClick={() => respond(true, r.mode)}
           >
             {t(r.label)}

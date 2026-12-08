@@ -17,14 +17,30 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
   const model = useLive((s) => s.threads[threadId]?.model ?? null);
   const effort = useLive((s) => s.threads[threadId]?.effort ?? null);
   const permissionMode = useLive((s) => s.threads[threadId]?.permissionMode ?? "manual");
+  const planAutoApprove = useLive((s) => s.threads[threadId]?.planAutoApprove ?? false);
   const known = useLive((s) => threadId in s.threads);
   const device = deviceOfThread(threadId);
 
   const onChange = useCallback(
     (next: ChatSettings) => {
+      const wantedPlanBypass = next.permissionMode === "plan" && Boolean(next.planAutoApprove);
       ipc
-        .updateThreadSettings(threadId, { model: next.model, effort: next.effort, permissionMode: next.permissionMode })
-        .then((summary) => useLive.getState().hydrate([summary]))
+        .updateThreadSettings(threadId, {
+          model: next.model,
+          effort: next.effort,
+          permissionMode: next.permissionMode,
+          planAutoApprove: wantedPlanBypass,
+        })
+        .then((summary) => {
+          useLive.getState().hydrate([summary]);
+          if (wantedPlanBypass && summary.planAutoApprove !== true) {
+            toast({
+              tone: "warn",
+              title: t("chat.planBypassUnsupportedTitle"),
+              description: t("chat.planBypassUnsupportedDesc"),
+            });
+          }
+        })
         .catch((err: unknown) =>
           toast({ tone: "danger", title: t("chat.settingNotApplied"), description: ipcErrorMessage(err) }),
         );
@@ -35,7 +51,7 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
   return (
     <ChatSettingsBar
       key={threadId}
-      value={{ agent, model, effort, permissionMode }}
+      value={{ agent, model, effort, permissionMode, planAutoApprove }}
       onChange={onChange}
       device={device}
       lockAgent
