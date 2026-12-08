@@ -11,7 +11,7 @@ import type { AgentKind } from "@/bindings/AgentKind";
  * - settings: Paramètres
  */
 export type ProjectTab = "context" | "chats" | "extensions";
-export type ExtensionsTab = "plugins" | "skills" | "mcp";
+export type ExtensionsTab = "plugins" | "skills" | "mcp" | "store";
 
 export type View =
   | { kind: "home" }

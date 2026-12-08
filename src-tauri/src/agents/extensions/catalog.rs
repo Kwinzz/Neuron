@@ -24,7 +24,10 @@ use crate::error::{AppError, AppResult};
 use super::ExtensionScope;
 use super::plugins::{self, PluginComponents};
 
-const CATALOG_TIMEOUT: Duration = Duration::from_secs(60);
+/// `codex plugin list --available` refreshes its marketplaces first: well over a minute on a cold cache.
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a search waits for a catalog being read before answering with what it has (`CatalogPage.loading`).
+const SEARCH_WAIT: Duration = Duration::from_secs(6);
 const CATALOG_TTL: Duration = Duration::from_secs(10 * 60);
 const MUTATION_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_PAGE: u32 = 100;
@@ -107,6 +110,8 @@ pub struct CatalogPage {
     pub marketplaces: Vec<CatalogMarketplace>,
     /// Problems while reading a catalog (CLI missing, timeout…), shown as a hint.
     pub warnings: Vec<String>,
+    /// Agents whose catalog is still being read in the background: search again a bit later.
+    pub loading: Vec<AgentKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -135,19 +140,35 @@ pub struct InstallPluginInput {
 
 // ---- Catalog loading ----------------------------------------------------------------------------------
 
-type CatalogCache = HashMap<AgentKind, (Instant, Arc<Vec<CatalogPlugin>>)>;
-static CACHE: Mutex<Option<CatalogCache>> = Mutex::new(None);
+type FetchResult = Result<Arc<Vec<CatalogPlugin>>, Option<String>>;
+type PendingFetch = futures_util::future::Shared<futures_util::future::BoxFuture<'static, FetchResult>>;
+
+#[derive(Default)]
+struct CatalogState {
+    /// Last catalog read per agent (kept after its TTL: served while a fresh one loads).
+    lists: HashMap<AgentKind, (Instant, Arc<Vec<CatalogPlugin>>)>,
+    /// Reads in progress (one per agent, shared by every search waiting on it).
+    pending: HashMap<AgentKind, PendingFetch>,
+    /// Bumped by `invalidate`: a read started before is not stored (its `installed` flags may be stale).
+    generation: u64,
+}
+
+static STATE: Mutex<Option<CatalogState>> = Mutex::new(None);
+
+fn with_state<T>(f: impl FnOnce(&mut CatalogState) -> T) -> Option<T> {
+    STATE.lock().ok().map(|mut guard| f(guard.get_or_insert_with(CatalogState::default)))
+}
 
 /// Agents whose CLI exposes a listable catalog.
 pub const CATALOG_AGENTS: [AgentKind; 2] = [AgentKind::ClaudeCode, AgentKind::Codex];
 
 /// Forget cached catalogs (after an install / uninstall / marketplace change: the `installed` flags move).
 pub fn invalidate(agent: Option<AgentKind>) {
-    if let Ok(mut guard) = CACHE.lock()
-        && let Some(map) = guard.as_mut()
-    {
-        map.retain(|a, _| agent.is_some_and(|want| want != *a));
-    }
+    with_state(|st| {
+        st.lists.retain(|a, _| agent.is_some_and(|want| want != *a));
+        st.pending.retain(|a, _| agent.is_some_and(|want| want != *a));
+        st.generation += 1;
+    });
 }
 
 fn cli_binary(agent: AgentKind) -> Option<String> {
@@ -169,50 +190,89 @@ fn disk_cache_path(data_dir: &Path, agent: AgentKind) -> PathBuf {
     data_dir.join(format!("plugin-catalog-{tag}.json"))
 }
 
-async fn load(
-    agent: AgentKind,
-    home: &Path,
-    data_dir: &Path,
-    refresh: bool,
-) -> (Arc<Vec<CatalogPlugin>>, Option<String>) {
+/// The read in progress for `agent`, started if needed. It runs in its own task (the CLI keeps being drained
+/// even when no search waits any more) and stores its result in memory and on disk.
+fn pending_fetch(agent: AgentKind, home: &Path, data_dir: &Path) -> Option<PendingFetch> {
+    use futures_util::FutureExt;
+    with_state(|st| {
+        if let Some(p) = st.pending.get(&agent) {
+            return p.clone();
+        }
+        let generation = st.generation;
+        let (home, disk) = (home.to_path_buf(), disk_cache_path(data_dir, agent));
+        let task = tokio::spawn(async move {
+            let fetched = fetch(agent, &home).await.map(Arc::new);
+            let stored = with_state(|st| {
+                let current = st.generation == generation;
+                if current {
+                    // An older read never removes the one `invalidate` made room for.
+                    st.pending.remove(&agent);
+                }
+                if current && let Ok(list) = &fetched {
+                    st.lists.insert(agent, (Instant::now(), list.clone()));
+                }
+                current
+            });
+            let list = fetched?;
+            if stored == Some(true) {
+                let to_save = list.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(json) = serde_json::to_vec(&*to_save)
+                        && let Err(err) = std::fs::write(&disk, json)
+                    {
+                        tracing::debug!("plugin catalog cache not written: {err}");
+                    }
+                })
+                .await;
+            }
+            Ok(list)
+        });
+        let shared = async move { task.await.unwrap_or_else(|e| Err(Some(e.to_string()))) }.boxed().shared();
+        st.pending.insert(agent, shared.clone());
+        shared
+    })
+}
+
+/// What a search gets for one agent.
+struct Loaded {
+    list: Arc<Vec<CatalogPlugin>>,
+    warning: Option<String>,
+    /// The fresh catalog is still being read (`list` = last known one, maybe empty).
+    loading: bool,
+}
+
+async fn load(agent: AgentKind, home: &Path, data_dir: &Path, refresh: bool) -> Loaded {
+    let cached = with_state(|st| st.lists.get(&agent).cloned()).flatten();
     if !refresh
-        && let Ok(guard) = CACHE.lock()
-        && let Some((at, list)) = guard.as_ref().and_then(|m| m.get(&agent))
+        && let Some((at, list)) = &cached
         && at.elapsed() < CATALOG_TTL
     {
-        return (list.clone(), None);
+        return Loaded { list: list.clone(), warning: None, loading: false };
     }
-    let fetched = fetch(agent, home).await;
+    let Some(fetch) = pending_fetch(agent, home, data_dir) else {
+        return Loaded { list: Arc::new(Vec::new()), warning: None, loading: false };
+    };
+    let (loading, warning, fresh) = match tokio::time::timeout(SEARCH_WAIT, fetch).await {
+        Ok(Ok(list)) => (false, None, Some(list)),
+        Ok(Err(warning)) => (false, warning, None),
+        Err(_) => (true, None, None),
+    };
+    if let Some(list) = fresh {
+        return Loaded { list, warning, loading };
+    }
+    if let Some((_, list)) = cached {
+        return Loaded { list, warning, loading };
+    }
+    // Last catalog saved on disk, so the store stays usable offline, while the CLI is broken or slow.
     let disk = disk_cache_path(data_dir, agent);
-    match fetched {
-        Ok(list) => {
-            let list = Arc::new(list);
-            if let Ok(mut guard) = CACHE.lock() {
-                guard.get_or_insert_with(HashMap::new).insert(agent, (Instant::now(), list.clone()));
-            }
-            let to_save = list.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Ok(json) = serde_json::to_vec(&*to_save)
-                    && let Err(err) = std::fs::write(&disk, json)
-                {
-                    tracing::debug!("plugin catalog cache not written: {err}");
-                }
-            })
-            .await;
-            (list, None)
-        }
-        Err(warning) => {
-            // Last known catalog, so the store stays usable offline or while the CLI is broken.
-            let cached = tokio::task::spawn_blocking(move || {
-                std::fs::read(&disk).ok().and_then(|b| serde_json::from_slice::<Vec<CatalogPlugin>>(&b).ok())
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-            (Arc::new(cached), warning)
-        }
-    }
+    let saved = tokio::task::spawn_blocking(move || {
+        std::fs::read(&disk).ok().and_then(|b| serde_json::from_slice::<Vec<CatalogPlugin>>(&b).ok())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    Loaded { list: Arc::new(saved), warning, loading }
 }
 
 /// Run the CLI and parse its catalog. `Err(Some(msg))` = worth telling the user, `Err(None)` = CLI absent.
@@ -496,14 +556,18 @@ pub async fn search(q: CatalogQuery, home: &Path, data_dir: &Path) -> CatalogPag
     let loaded = futures_util::future::join_all(agents.iter().map(|&a| load(a, home, data_dir, q.refresh))).await;
     let mut lists = Vec::new();
     let mut warnings = Vec::new();
-    for (agent, (list, warn)) in agents.into_iter().zip(loaded) {
-        lists.push((agent, list));
-        warnings.extend(warn);
+    let mut loading = Vec::new();
+    for (agent, got) in agents.into_iter().zip(loaded) {
+        lists.push((agent, got.list));
+        warnings.extend(got.warning);
+        if got.loading {
+            loading.push(agent);
+        }
     }
     let (items, total, marketplaces) = tokio::task::spawn_blocking(move || filter_page(&lists, &q))
         .await
         .unwrap_or_else(|_| (Vec::new(), 0, Vec::new()));
-    CatalogPage { items, total, marketplaces, warnings }
+    CatalogPage { items, total, marketplaces, warnings, loading }
 }
 
 // ---- Install / update / details -----------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Store,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -69,6 +70,7 @@ import { McpRow } from "./McpRow";
 import { PluginCard } from "./PluginCard";
 import { SkillPreviewDialog } from "./SkillPreviewDialog";
 import { SkillRow } from "./SkillRow";
+import { PluginStore } from "./store/PluginStore";
 
 interface ExtensionsBrowserProps {
   mode: "global" | "project";
@@ -99,8 +101,10 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
   const cacheKey = extensionsCacheKey(query);
   const entry = useExtensions((s) => s.entries[cacheKey]);
 
+  const showStore = mode === "global" && !device;
   const [agentFilter, setAgentFilter] = useState<AgentKind | "all">("all");
-  const [tab, setTab] = useState<ExtensionsTab>(initialTab);
+  const [tab, setTab] = useState<ExtensionsTab>(initialTab === "store" && !showStore ? "plugins" : initialTab);
+  const activeTab: ExtensionsTab = tab === "store" && !showStore ? "plugins" : tab;
   const [search, setSearch] = useState("");
   const [builtinOpen, setBuiltinOpen] = useState(false);
   const [builtinPluginsOpen, setBuiltinPluginsOpen] = useState(false);
@@ -489,53 +493,55 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
 
         <CardContent className="flex min-w-0 flex-col gap-4">
           {/* Agent filter + search toolbar */}
-          <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <FilterPill
-                active={agentFilter === "all"}
-                onClick={() => setAgentFilter("all")}
-                label={t("extensions.allAgents")}
-                count={snapshot ? agentCounts.all : undefined}
-              />
-              {EXTENSION_AGENTS.map((agent) => (
+          {activeTab !== "store" && (
+            <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <FilterPill
-                  key={agent}
-                  active={agentFilter === agent}
-                  onClick={() => setAgentFilter(agent)}
-                  label={AGENTS[agent].short}
-                  agent={agent}
-                  count={snapshot ? agentCounts[agent] : undefined}
+                  active={agentFilter === "all"}
+                  onClick={() => setAgentFilter("all")}
+                  label={t("extensions.allAgents")}
+                  count={snapshot ? agentCounts.all : undefined}
                 />
-              ))}
-            </div>
+                {EXTENSION_AGENTS.map((agent) => (
+                  <FilterPill
+                    key={agent}
+                    active={agentFilter === agent}
+                    onClick={() => setAgentFilter(agent)}
+                    label={AGENTS[agent].short}
+                    agent={agent}
+                    count={snapshot ? agentCounts[agent] : undefined}
+                  />
+                ))}
+              </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                aria-hidden
-              />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("extensions.searchPlaceholder")}
-                className="h-8 pl-8 pr-7 text-xs"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label={t("common.close")}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3.5" aria-hidden />
-                </button>
-              )}
+              <div className="relative w-full sm:w-64">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t("extensions.searchPlaceholder")}
+                  className="h-8 pl-8 pr-7 text-xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label={t("common.close")}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Non-fatal warnings */}
-          {snapshot && snapshot.warnings.length > 0 && (
+          {activeTab !== "store" && snapshot && snapshot.warnings.length > 0 && (
             <Alert>
               <TriangleAlert aria-hidden />
               <AlertDescription className="text-xs">
@@ -567,9 +573,9 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
             </div>
           ) : (
             <Tabs
-              value={tab}
+              value={activeTab}
               onValueChange={(v) => {
-                if (v === "plugins" || v === "mcp" || v === "skills") setTab(v);
+                if (v === "plugins" || v === "mcp" || v === "skills" || (showStore && v === "store")) setTab(v);
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -589,27 +595,49 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                     <span>{t("extensions.tabMcp")}</span>
                     <CountPill value={filteredMcps.length} />
                   </TabsTrigger>
+                  {showStore && (
+                    <TabsTrigger value="store" className="gap-1.5">
+                      <Store className="size-3.5" aria-hidden />
+                      <span>{t("extensions.tabStore")}</span>
+                    </TabsTrigger>
+                  )}
                 </TabsList>
 
                 {canManage &&
-                  tab !== "plugins" &&
-                  (tab === "mcp" ? (
+                  (activeTab === "mcp" ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => setAddMcpOpen(true)}>
                       <Plus className="size-3.5" aria-hidden />
                       <span>{t("extensions.addMcpButton")}</span>
                     </Button>
-                  ) : (
+                  ) : activeTab === "skills" ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => setCreateSkillOpen(true)}>
                       <Plus className="size-3.5" aria-hidden />
                       <span>{t("extensions.createSkillButton")}</span>
                     </Button>
-                  ))}
+                  ) : null)}
               </div>
 
               <TabsContent value="plugins" className="mt-3 flex min-w-0 flex-col gap-4">
                 {installedPlugins.length === 0 ? (
                   <CardEmpty icon={Package}>
-                    {normalizedSearch ? t("extensions.emptySearch", { query: search.trim() }) : t("extensions.emptyPlugins")}
+                    {normalizedSearch ? (
+                      t("extensions.emptySearch", { query: search.trim() })
+                    ) : (
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <span>{t("extensions.emptyPluginsStore")}</span>
+                        {showStore && (
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="xs"
+                            className="h-auto p-0 text-xs"
+                            onClick={() => setTab("store")}
+                          >
+                            {t("extensions.storeBrowse")}
+                          </Button>
+                        )}
+                      </span>
+                    )}
                   </CardEmpty>
                 ) : (
                   renderPluginList(installedPlugins)
@@ -733,13 +761,19 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                   </Collapsible>
                 )}
               </TabsContent>
+
+              {showStore && (
+                <TabsContent value="store" className="mt-3 flex min-w-0 flex-col gap-4">
+                  <PluginStore onMutated={reloadAfterMutation} />
+                </TabsContent>
+              )}
             </Tabs>
           )}
         </CardContent>
       </Card>
 
       {/* Collapsible inspected paths card */}
-      {filteredLocations.length > 0 && (
+      {activeTab !== "store" && filteredLocations.length > 0 && (
         <Card size="sm" className="min-w-0">
           <Collapsible open={locationsOpen} onOpenChange={setLocationsOpen}>
             <CardHeader className="py-3">
