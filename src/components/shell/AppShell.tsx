@@ -34,12 +34,14 @@ const loadChat = () => import("@/views/chat/ChatView");
 const loadDraft = () => import("@/views/chat/DraftChat");
 const loadProject = () => import("@/views/project/ProjectView");
 const loadMemory = () => import("@/views/memory/MemoryView");
+const loadExtensions = () => import("@/views/extensions/ExtensionsView");
 const loadHome = () => import("@/views/home/MissionControl");
 const loadSettings = () => import("@/views/settings/SettingsView");
 const ChatView = lazy(() => loadChat().then((m) => ({ default: m.ChatView })));
 const DraftChat = lazy(() => loadDraft().then((m) => ({ default: m.DraftChat })));
 const ProjectView = lazy(() => loadProject().then((m) => ({ default: m.ProjectView })));
 const MemoryView = lazy(() => loadMemory().then((m) => ({ default: m.MemoryView })));
+const ExtensionsView = lazy(() => loadExtensions().then((m) => ({ default: m.ExtensionsView })));
 const MissionControl = lazy(() => loadHome().then((m) => ({ default: m.MissionControl })));
 const SettingsView = lazy(() => loadSettings().then((m) => ({ default: m.SettingsView })));
 
@@ -166,6 +168,7 @@ export function AppShell() {
                       {view.kind === "thread" && <ChatView key={view.id} threadId={view.id} />}
                       {view.kind === "project" && <ProjectView key={view.id} projectId={view.id} tab={view.tab} />}
                       {view.kind === "memory" && <MemoryView />}
+                      {view.kind === "extensions" && <ExtensionsView tab={view.tab} />}
                       {view.kind === "settings" && <SettingsView section={view.section} />}
                     </Suspense>
                   </div>

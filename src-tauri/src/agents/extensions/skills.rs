@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::agents::events::AgentKind;
 use crate::agents::slash::front_matter;
 
+use super::plugins::PluginEntry;
 use super::{
     ExtensionLocation, ExtensionLocationKind, ExtensionScope, SkillEntry, agent_rank, is_link, strip_front_matter,
 };
@@ -103,10 +104,16 @@ pub(crate) fn detect_extra_dirs(dir: &Path) -> Vec<String> {
 }
 
 /// Collect skills across `agents`, annotating shared files and per-agent name overrides.
-pub(crate) fn collect(agents: &[AgentKind], home: &Path, cwd: Option<&Path>) -> Vec<SkillEntry> {
+pub(crate) fn collect(
+    agents: &[AgentKind],
+    home: &Path,
+    cwd: Option<&Path>,
+    plugins: &[PluginEntry],
+) -> Vec<SkillEntry> {
     let mut raw: Vec<(PathBuf, SkillEntry)> = Vec::new();
     for &agent in agents {
         let mut per_agent = collect_for_agent(agent, home, cwd);
+        collect_installed_plugins(agent, plugins, &mut per_agent);
         mark_agent_overrides(&mut per_agent);
         raw.extend(per_agent);
     }
@@ -288,6 +295,33 @@ fn collect_for_agent(agent: AgentKind, home: &Path, cwd: Option<&Path>) -> Vec<(
     out
 }
 
+/// Skills (and Claude commands) bundled in the CLI-installed plugins of `agent`. Disabled plugins are skipped: their
+/// skills are not offered to the agent.
+fn collect_installed_plugins(agent: AgentKind, plugins: &[PluginEntry], out: &mut Vec<(PathBuf, SkillEntry)>) {
+    let mut seen_canon: HashSet<PathBuf> = out.iter().map(|(c, _)| c.clone()).collect();
+    for plugin in plugins.iter().filter(|p| p.agent == agent && p.enabled != Some(false)) {
+        let Some(install) = plugin.install_path.as_deref().map(Path::new) else { continue };
+        let manifest = super::plugins::plugin_manifest(install);
+        let dir = super::plugins::skills_dir(install, manifest.as_ref());
+        scan_skill_dir(agent, &dir, ExtensionScope::Plugin, Some(plugin.name.clone()), &mut seen_canon, out);
+        if agent == AgentKind::ClaudeCode {
+            let commands = install.join("commands");
+            if commands.is_dir() {
+                scan_commands_walk(
+                    agent,
+                    &commands,
+                    &commands,
+                    ExtensionScope::Plugin,
+                    Some(&plugin.name),
+                    0,
+                    &mut seen_canon,
+                    out,
+                );
+            }
+        }
+    }
+}
+
 fn mark_agent_overrides(entries: &mut [(PathBuf, SkillEntry)]) {
     let mut winner_by_name: HashMap<String, ExtensionScope> = HashMap::new();
     for (_, entry) in entries.iter() {
@@ -338,7 +372,8 @@ fn scan_skill_dir(
             continue;
         };
         let fm = front_matter(&text);
-        let name = fm.get("name").cloned().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| folder_name.to_string());
+        let base = fm.get("name").cloned().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| folder_name.to_string());
+        let name = plugin_qualified(agent, scope, plugin_name.as_deref(), base);
         let description = fm
             .get("description")
             .cloned()
@@ -402,14 +437,16 @@ fn scan_commands_dir(
     if !root.is_dir() {
         return;
     }
-    scan_commands_walk(agent, root, root, scope, 0, seen_canon, out);
+    scan_commands_walk(agent, root, root, scope, None, 0, seen_canon, out);
 }
 
+#[allow(clippy::too_many_arguments)] // recursive walker: the origin (scope + plugin) travels with each level
 fn scan_commands_walk(
     agent: AgentKind,
     root: &Path,
     current: &Path,
     scope: ExtensionScope,
+    plugin_name: Option<&str>,
     depth: usize,
     seen_canon: &mut HashSet<PathBuf>,
     out: &mut Vec<(PathBuf, SkillEntry)>,
@@ -424,7 +461,7 @@ fn scan_commands_walk(
     for path in paths {
         if path.is_dir() {
             if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.')) {
-                scan_commands_walk(agent, root, &path, scope, depth + 1, seen_canon, out);
+                scan_commands_walk(agent, root, &path, scope, plugin_name, depth + 1, seen_canon, out);
             }
             continue;
         }
@@ -446,7 +483,8 @@ fn scan_commands_walk(
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join(":");
-        let name = fm.get("name").cloned().filter(|s| !s.trim().is_empty()).unwrap_or(default_name);
+        let base = fm.get("name").cloned().filter(|s| !s.trim().is_empty()).unwrap_or(default_name);
+        let name = plugin_qualified(agent, scope, plugin_name, base);
         let description = fm
             .get("description")
             .cloned()
@@ -463,7 +501,7 @@ fn scan_commands_walk(
                 scope,
                 file_path: path.display().to_string(),
                 dir_path,
-                plugin_name: None,
+                plugin_name: plugin_name.map(str::to_string),
                 extra_dirs: Vec::new(),
                 shared_with: Vec::new(),
                 overridden_by: None,
@@ -471,6 +509,16 @@ fn scan_commands_walk(
                 is_symlink: is_link(&path),
             },
         ));
+    }
+}
+
+/// Claude Code namespaces plugin skills and commands as `<plugin>:<name>` (what the user types after `/`).
+fn plugin_qualified(agent: AgentKind, scope: ExtensionScope, plugin_name: Option<&str>, name: String) -> String {
+    match plugin_name {
+        Some(plugin) if agent == AgentKind::ClaudeCode && scope == ExtensionScope::Plugin => {
+            format!("{plugin}:{name}")
+        }
+        _ => name,
     }
 }
 
@@ -527,7 +575,7 @@ mod tests {
         std::fs::create_dir_all(&cmd_dir).unwrap();
         std::fs::write(cmd_dir.join("deploy.md"), "---\ndescription: Deploy helper\n---\nRun deploy").unwrap();
 
-        let list = collect(&[AgentKind::ClaudeCode, AgentKind::Antigravity, AgentKind::Codex], &home, Some(&repo));
+        let list = collect(&[AgentKind::ClaudeCode, AgentKind::Antigravity, AgentKind::Codex], &home, Some(&repo), &[]);
 
         // Shared file across Claude & Codex.
         let claude_shared = list.iter().find(|s| s.agent == AgentKind::ClaudeCode && s.name == "common-skill").unwrap();

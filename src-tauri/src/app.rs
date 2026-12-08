@@ -175,6 +175,8 @@ pub fn run() {
             commands::extensions::check_mcp_health,
             commands::extensions::create_skill,
             commands::extensions::delete_skill,
+            commands::extensions::set_plugin_enabled,
+            commands::extensions::uninstall_plugin,
             commands::projects::project_context,
             commands::projects::save_project_context,
             commands::projects::project_overview,

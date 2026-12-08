@@ -540,6 +540,21 @@ export const ipc = {
   /** Delete a user/project skill folder, or unlink a symlink/junction safely (local only). */
   deleteSkill: (filePath: string, projectId: string | null = null): Promise<void> =>
     invoke<void>("delete_skill", { filePath, projectId }),
+  /** Enable or disable an installed plugin via its CLI (`claude plugin enable|disable`, `agy plugin …`; local only). */
+  setPluginEnabled: (
+    agent: AgentKind,
+    id: string,
+    scope: ExtensionScope,
+    enabled: boolean,
+    projectId: string | null = null,
+  ): Promise<void> => invoke<void>("set_plugin_enabled", { agent, id, scope, enabled, projectId }),
+  /** Uninstall a plugin via its CLI (`claude plugin uninstall`, `codex plugin remove`, `agy plugin uninstall`; local only). */
+  uninstallPlugin: (
+    agent: AgentKind,
+    id: string,
+    scope: ExtensionScope,
+    projectId: string | null = null,
+  ): Promise<void> => invoke<void>("uninstall_plugin", { agent, id, scope, projectId }),
   /** Native folder picker; resolves to null when cancelled. */
   pickDirectory: async (defaultPath?: string): Promise<string | null> => {
     const picked = await openDialog({ directory: true, multiple: false, ...(defaultPath ? { defaultPath } : {}) });

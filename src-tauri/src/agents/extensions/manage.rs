@@ -203,7 +203,7 @@ fn cli_binary(agent: AgentKind) -> AppResult<String> {
     }
 }
 
-async fn run_cli_checked(binary: &str, args: &[String], cwd: &Path, timeout: Duration) -> AppResult<String> {
+pub(crate) async fn run_cli_checked(binary: &str, args: &[String], cwd: &Path, timeout: Duration) -> AppResult<String> {
     let child = command(binary, args, cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output();
 
     let output = match tokio::time::timeout(timeout, child).await {

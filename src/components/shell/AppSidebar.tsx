@@ -1,6 +1,7 @@
 import { type ComponentProps, type KeyboardEvent, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import {
+  Blocks,
   Brain,
   Settings,
   ChevronRight,
@@ -149,6 +150,7 @@ function SidebarBottom() {
 function MainNav() {
   const isHome = useUi((s) => s.view.kind === "home");
   const isMemory = useUi((s) => s.view.kind === "memory");
+  const isExtensions = useUi((s) => s.view.kind === "extensions");
   const isDraft = useUi((s) => s.view.kind === "draft" && s.view.projectId === null && !s.view.device);
   return (
     <SidebarGroup>
@@ -177,6 +179,16 @@ function MainNav() {
             <SidebarMenuButton tooltip={t("shell.navMemory")} isActive={isMemory} onClick={() => useUi.getState().navigate({ kind: "memory" })}>
               <Brain />
               <span>{t("shell.navMemory")}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip={t("shell.navExtensions")}
+              isActive={isExtensions}
+              onClick={() => useUi.getState().navigate({ kind: "extensions" })}
+            >
+              <Blocks />
+              <span>{t("shell.navExtensions")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

@@ -3,6 +3,7 @@ import { cn } from "cn";
 import {
   Archive,
   ArchiveRestore,
+  Blocks,
   Brain,
   ClipboardList,
   FolderGit2,
@@ -88,7 +89,6 @@ const EMPTY_PROJECTS: readonly ProjectSummary[] = [];
 const SETTINGS_KEYWORDS: Record<SettingsSection, MessageKey> = {
   general: "shell.paletteSettingsGeneralKeywords",
   agents: "shell.paletteSettingsAgentsKeywords",
-  extensions: "shell.paletteSettingsExtensionsKeywords",
   context: "shell.paletteSettingsContextKeywords",
   devices: "shell.paletteSettingsDevicesKeywords",
   notifications: "shell.paletteSettingsNotificationsKeywords",
@@ -316,6 +316,15 @@ function useCommands(): Command[] {
         keywords: t("shell.paletteMemoryKeywords"),
         icon: <Brain size={15} />,
         run: () => ui().navigate({ kind: "memory" }),
+      },
+      {
+        id: "nav:extensions",
+        group: t("shell.scGroupNavigation"),
+        title: t("shell.navExtensions"),
+        subtitle: t("shell.paletteExtensionsSubtitle"),
+        keywords: t("shell.paletteExtensionsKeywords"),
+        icon: <Blocks size={15} />,
+        run: () => ui().navigate({ kind: "extensions" }),
       },
       {
         id: "nav:settings",

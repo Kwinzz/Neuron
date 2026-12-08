@@ -47,6 +47,7 @@ function useViewTitle(view: View): { section: string; title: string; projectId: 
   }
   if (view.kind === "project") return { section: t("shell.projects"), title: pageProject ?? t("shell.project"), projectId: null };
   if (view.kind === "memory") return { section: "Neuron", title: t("shell.navMemory"), projectId: null };
+  if (view.kind === "extensions") return { section: "Neuron", title: t("shell.navExtensions"), projectId: null };
   if (view.kind === "settings") {
     const active = resolveSettingsSection(view.section);
     const sectionItem = SETTINGS_SECTIONS.find((item) => item.id === active);

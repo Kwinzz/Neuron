@@ -1,38 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   AlertCircle,
   Blocks,
   BookOpen,
-  Check,
   ChevronRight,
-  Copy,
-  Eye,
-  FileCode2,
-  FolderOpen,
-  Globe,
-  KeyRound,
-  Link2,
   Loader2,
+  Package,
   Plug,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
-  Terminal,
-  Trash2,
   TriangleAlert,
   X,
 } from "lucide-react";
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
-import type { ExtensionLocation } from "@/bindings/ExtensionLocation";
 import type { McpHealthResult } from "@/bindings/McpHealthResult";
 import type { McpServerEntry } from "@/bindings/McpServerEntry";
+import type { PluginEntry } from "@/bindings/PluginEntry";
 import type { SkillEntry } from "@/bindings/SkillEntry";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { AgentLogo } from "@/components/ui/AgentLogo";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -60,26 +48,40 @@ import { AGENTS } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { extensionsCacheKey, useExtensions } from "@/stores/extensions";
 import { toast } from "@/stores/toast";
+import type { ExtensionsTab } from "@/stores/ui";
 import { CardEmpty } from "@/views/project/CardEmpty";
 import { CardSectionLabel } from "@/views/project/CardSectionLabel";
-import { SettingSwitch } from "@/views/settings/SettingSwitch";
 import { AddMcpDialog } from "./AddMcpDialog";
+import { CountPill } from "./CountPill";
 import { CreateSkillDialog } from "./CreateSkillDialog";
 import {
   EXTENSION_AGENTS,
-  formatTransport,
   isProjectScope,
   matchesMcpQuery,
+  matchesPluginQuery,
   matchesSkillQuery,
+  pluginSkillKey,
   scopeLabel,
 } from "./extensionMeta";
+import { FilterPill } from "./FilterPill";
+import { LocationRow } from "./LocationRow";
+import { McpRow } from "./McpRow";
+import { PluginCard } from "./PluginCard";
 import { SkillPreviewDialog } from "./SkillPreviewDialog";
+import { SkillRow } from "./SkillRow";
 
 interface ExtensionsBrowserProps {
   mode: "global" | "project";
   projectId?: string | null;
   device?: string | null;
+  initialTab?: ExtensionsTab;
 }
+
+function pluginRowKey(p: PluginEntry): string {
+  return `${p.agent}:${p.scope}:${p.id}`;
+}
+
+const EMPTY_SKILLS: SkillEntry[] = [];
 
 function mcpRowKey(m: McpServerEntry): string {
   return `${m.agent}:${m.scope}:${m.name}:${m.sourcePath ?? ""}`;
@@ -89,7 +91,7 @@ function mcpHealthKey(m: McpServerEntry): string {
   return `${m.agent}:${m.name}`;
 }
 
-export function ExtensionsBrowser({ mode, projectId = null, device = null }: ExtensionsBrowserProps) {
+export function ExtensionsBrowser({ mode, projectId = null, device = null, initialTab = "plugins" }: ExtensionsBrowserProps) {
   const query = useMemo(
     () => ({ projectId: mode === "project" ? projectId : null, device }),
     [mode, projectId, device],
@@ -98,9 +100,10 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
   const entry = useExtensions((s) => s.entries[cacheKey]);
 
   const [agentFilter, setAgentFilter] = useState<AgentKind | "all">("all");
-  const [tab, setTab] = useState<"mcp" | "skills">("mcp");
+  const [tab, setTab] = useState<ExtensionsTab>(initialTab);
   const [search, setSearch] = useState("");
   const [builtinOpen, setBuiltinOpen] = useState(false);
+  const [builtinPluginsOpen, setBuiltinPluginsOpen] = useState(false);
   const [locationsOpen, setLocationsOpen] = useState(false);
   const [previewSkill, setPreviewSkill] = useState<SkillEntry | null>(null);
 
@@ -114,6 +117,9 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
   const [togglingKeys, setTogglingKeys] = useState<Record<string, boolean>>({});
   const [checkingKeys, setCheckingKeys] = useState<Record<string, boolean>>({});
   const [healthByKey, setHealthByKey] = useState<Record<string, McpHealthResult>>({});
+  const [togglingPlugins, setTogglingPlugins] = useState<Record<string, boolean>>({});
+  const [uninstallTarget, setUninstallTarget] = useState<PluginEntry | null>(null);
+  const [uninstalling, setUninstalling] = useState(false);
 
   useEffect(() => {
     void useExtensions.getState().load(query);
@@ -149,6 +155,11 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
       counts.all += 1;
       counts[m.agent] += 1;
     }
+    for (const p of snapshot.plugins) {
+      if (p.scope === "builtin") continue;
+      counts.all += 1;
+      counts[p.agent] += 1;
+    }
     for (const s of snapshot.skills) {
       if (s.scope === "builtin") continue;
       counts.all += 1;
@@ -173,7 +184,42 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
     });
   }, [snapshot, agentFilter, normalizedSearch]);
 
+  const filteredPlugins = useMemo(() => {
+    if (!snapshot) return [];
+    return snapshot.plugins.filter((p) => {
+      if (agentFilter !== "all" && p.agent !== agentFilter) return false;
+      return matchesPluginQuery(p, normalizedSearch);
+    });
+  }, [snapshot, agentFilter, normalizedSearch]);
+  const installedPlugins = useMemo(() => filteredPlugins.filter((p) => p.scope !== "builtin"), [filteredPlugins]);
+  const builtinPlugins = useMemo(() => filteredPlugins.filter((p) => p.scope === "builtin"), [filteredPlugins]);
+
+  /** Skills shipped by each installed plugin (`agent:pluginName` → skills), from the unfiltered snapshot. */
+  const skillsByPlugin = useMemo(() => {
+    const map = new Map<string, SkillEntry[]>();
+    if (!snapshot) return map;
+    const installed = new Set(snapshot.plugins.map((p) => pluginSkillKey(p.agent, p.name)));
+    for (const s of snapshot.skills) {
+      if (s.scope !== "plugin" || !s.pluginName) continue;
+      const key = pluginSkillKey(s.agent, s.pluginName);
+      if (!installed.has(key)) continue;
+      const list = map.get(key);
+      if (list) list.push(s);
+      else map.set(key, [s]);
+    }
+    return map;
+  }, [snapshot]);
+
   const customSkills = useMemo(() => filteredSkills.filter((s) => s.scope !== "builtin"), [filteredSkills]);
+  const isInstalledPluginSkill = useCallback(
+    (s: SkillEntry) => s.scope === "plugin" && s.pluginName !== null && skillsByPlugin.has(pluginSkillKey(s.agent, s.pluginName)),
+    [skillsByPlugin],
+  );
+  const ownSkills = useMemo(() => customSkills.filter((s) => !isInstalledPluginSkill(s)), [customSkills, isInstalledPluginSkill]);
+  const fromPluginSkills = useMemo(
+    () => customSkills.filter(isInstalledPluginSkill),
+    [customSkills, isInstalledPluginSkill],
+  );
   const builtinSkills = useMemo(() => filteredSkills.filter((s) => s.scope === "builtin"), [filteredSkills]);
 
   const filteredLocations = useMemo(() => {
@@ -183,8 +229,8 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
 
   const projectMcps = useMemo(() => filteredMcps.filter((m) => isProjectScope(m.scope)), [filteredMcps]);
   const globalMcps = useMemo(() => filteredMcps.filter((m) => !isProjectScope(m.scope)), [filteredMcps]);
-  const projectSkills = useMemo(() => customSkills.filter((s) => isProjectScope(s.scope)), [customSkills]);
-  const globalSkills = useMemo(() => customSkills.filter((s) => !isProjectScope(s.scope)), [customSkills]);
+  const projectSkills = useMemo(() => ownSkills.filter((s) => isProjectScope(s.scope)), [ownSkills]);
+  const globalSkills = useMemo(() => ownSkills.filter((s) => !isProjectScope(s.scope)), [ownSkills]);
 
   const handleOpenPath = useCallback(
     async (path: string) => {
@@ -258,6 +304,51 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
     [effectiveProjectId],
   );
 
+  const handleTogglePlugin = useCallback(
+    async (p: PluginEntry, nextEnabled: boolean) => {
+      const k = pluginRowKey(p);
+      const name = p.displayName ?? p.name;
+      setTogglingPlugins((prev) => ({ ...prev, [k]: true }));
+      try {
+        await ipc.setPluginEnabled(p.agent, p.id, p.scope, nextEnabled, effectiveProjectId);
+        toast({
+          tone: "ok",
+          title: t(nextEnabled ? "extensions.pluginToggledEnabled" : "extensions.pluginToggledDisabled", { name }),
+          description: t("extensions.pluginNextSession"),
+        });
+        reloadAfterMutation();
+      } catch (err: unknown) {
+        toast({ tone: "danger", title: t("extensions.pluginToggleFailed"), description: ipcErrorMessage(err) });
+      } finally {
+        setTogglingPlugins((prev) => {
+          const copy = { ...prev };
+          delete copy[k];
+          return copy;
+        });
+      }
+    },
+    [effectiveProjectId, reloadAfterMutation],
+  );
+
+  const confirmUninstallPlugin = async () => {
+    if (!uninstallTarget || uninstalling) return;
+    setUninstalling(true);
+    try {
+      await ipc.uninstallPlugin(uninstallTarget.agent, uninstallTarget.id, uninstallTarget.scope, effectiveProjectId);
+      toast({
+        tone: "ok",
+        title: t("extensions.uninstallPluginSuccess", { name: uninstallTarget.displayName ?? uninstallTarget.name }),
+        description: t("extensions.pluginNextSession"),
+      });
+      setUninstallTarget(null);
+      reloadAfterMutation();
+    } catch (err: unknown) {
+      toast({ tone: "danger", title: t("extensions.uninstallPluginFailed"), description: ipcErrorMessage(err) });
+    } finally {
+      setUninstalling(false);
+    }
+  };
+
   const confirmRemoveMcp = async () => {
     if (!removeMcpTarget || removingMcp) return;
     setRemovingMcp(true);
@@ -306,6 +397,24 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
     }
   };
 
+  const renderPluginList = (list: PluginEntry[]) => (
+    <ul className="flex min-w-0 flex-col gap-2">
+      {list.map((p) => (
+        <PluginCard
+          key={pluginRowKey(p)}
+          entry={p}
+          skills={skillsByPlugin.get(pluginSkillKey(p.agent, p.name)) ?? EMPTY_SKILLS}
+          canManage={canManage}
+          toggling={Boolean(togglingPlugins[pluginRowKey(p)])}
+          onToggle={handleTogglePlugin}
+          onUninstall={setUninstallTarget}
+          onPreviewSkill={setPreviewSkill}
+          onOpenPath={handleOpenPath}
+        />
+      ))}
+    </ul>
+  );
+
   const renderMcpList = (list: McpServerEntry[]) => (
     <ul className="flex min-w-0 flex-col divide-y rounded-lg border bg-background/40">
       {list.map((m) => {
@@ -345,6 +454,8 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
   );
 
   const showBuiltinsExpanded = builtinOpen || (normalizedSearch.length > 0 && builtinSkills.length > 0);
+  const showBuiltinPluginsExpanded =
+    builtinPluginsOpen || (normalizedSearch.length > 0 && builtinPlugins.length > 0);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -458,24 +569,30 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
             <Tabs
               value={tab}
               onValueChange={(v) => {
-                if (v === "mcp" || v === "skills") setTab(v);
+                if (v === "plugins" || v === "mcp" || v === "skills") setTab(v);
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <TabsList>
-                  <TabsTrigger value="mcp" className="gap-1.5">
-                    <Plug className="size-3.5" aria-hidden />
-                    <span>{t("extensions.tabMcp")}</span>
-                    <CountPill value={filteredMcps.length} />
+                  <TabsTrigger value="plugins" className="gap-1.5">
+                    <Package className="size-3.5" aria-hidden />
+                    <span>{t("extensions.tabPlugins")}</span>
+                    <CountPill value={installedPlugins.length} />
                   </TabsTrigger>
                   <TabsTrigger value="skills" className="gap-1.5">
                     <BookOpen className="size-3.5" aria-hidden />
                     <span>{t("extensions.tabSkills")}</span>
                     <CountPill value={customSkills.length} />
                   </TabsTrigger>
+                  <TabsTrigger value="mcp" className="gap-1.5">
+                    <Plug className="size-3.5" aria-hidden />
+                    <span>{t("extensions.tabMcp")}</span>
+                    <CountPill value={filteredMcps.length} />
+                  </TabsTrigger>
                 </TabsList>
 
                 {canManage &&
+                  tab !== "plugins" &&
                   (tab === "mcp" ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => setAddMcpOpen(true)}>
                       <Plus className="size-3.5" aria-hidden />
@@ -488,6 +605,35 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
                     </Button>
                   ))}
               </div>
+
+              <TabsContent value="plugins" className="mt-3 flex min-w-0 flex-col gap-4">
+                {installedPlugins.length === 0 ? (
+                  <CardEmpty icon={Package}>
+                    {normalizedSearch ? t("extensions.emptySearch", { query: search.trim() }) : t("extensions.emptyPlugins")}
+                  </CardEmpty>
+                ) : (
+                  renderPluginList(installedPlugins)
+                )}
+
+                {builtinPlugins.length > 0 && (
+                  <Collapsible open={showBuiltinPluginsExpanded} onOpenChange={setBuiltinPluginsOpen}>
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <ChevronRight
+                          className="size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90"
+                          aria-hidden
+                        />
+                        <Sparkles className="size-3.5 shrink-0" aria-hidden />
+                        <span>{t("extensions.groupBuiltinPlugins", { n: builtinPlugins.length })}</span>
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="pt-2">{renderPluginList(builtinPlugins)}</CollapsibleContent>
+                  </Collapsible>
+                )}
+              </TabsContent>
 
               <TabsContent value="mcp" className="mt-3 flex min-w-0 flex-col gap-4">
                 {mode === "project" ? (
@@ -546,14 +692,26 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
                       </section>
                     )}
                   </>
-                ) : customSkills.length === 0 ? (
-                  <CardEmpty icon={BookOpen}>
-                    {normalizedSearch
-                      ? t("extensions.emptySearch", { query: search.trim() })
-                      : t("extensions.emptySkillsGlobal")}
-                  </CardEmpty>
                 ) : (
-                  renderSkillList(customSkills)
+                  <section className="flex min-w-0 flex-col gap-2">
+                    <CardSectionLabel>{t("extensions.groupPersonal")}</CardSectionLabel>
+                    {ownSkills.length === 0 ? (
+                      <CardEmpty icon={BookOpen}>
+                        {normalizedSearch
+                          ? t("extensions.emptySearch", { query: search.trim() })
+                          : t("extensions.emptySkillsGlobal")}
+                      </CardEmpty>
+                    ) : (
+                      renderSkillList(ownSkills)
+                    )}
+                  </section>
+                )}
+
+                {fromPluginSkills.length > 0 && (
+                  <section className="flex min-w-0 flex-col gap-2">
+                    <CardSectionLabel>{t("extensions.groupFromPlugins")}</CardSectionLabel>
+                    {renderSkillList(fromPluginSkills)}
+                  </section>
                 )}
 
                 {builtinSkills.length > 0 && (
@@ -658,6 +816,45 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
         />
       )}
 
+      {/* Confirm plugin uninstall */}
+      <Dialog
+        open={uninstallTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !uninstalling) setUninstallTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {uninstallTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {t("extensions.uninstallPluginTitle", { name: uninstallTarget.displayName ?? uninstallTarget.name })}
+                </DialogTitle>
+                <DialogDescription>
+                  {t("extensions.uninstallPluginDescription", { agent: AGENTS[uninstallTarget.agent].label })}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setUninstallTarget(null)} disabled={uninstalling}>
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void confirmUninstallPlugin()}
+                  disabled={uninstalling}
+                >
+                  {uninstalling && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+                  <span>
+                    {uninstalling ? t("extensions.uninstallPluginRemoving") : t("extensions.uninstallPluginConfirm")}
+                  </span>
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* Confirm MCP removal */}
       <Dialog
         open={removeMcpTarget !== null}
@@ -761,541 +958,5 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null }: Ext
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function FilterPill({
-  active,
-  onClick,
-  label,
-  agent,
-  count,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  agent?: AgentKind;
-  count?: number;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-        active
-          ? "border-foreground/20 bg-accent font-medium text-foreground"
-          : "border-transparent bg-muted/50 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-      )}
-    >
-      {agent && <AgentLogo agent={agent} size={13} className="shrink-0" />}
-      <span>{label}</span>
-      {count !== undefined && (
-        <span className="font-mono text-[10px] tabular-nums text-muted-foreground">{count}</span>
-      )}
-    </button>
-  );
-}
-
-function CountPill({ value }: { value: number }) {
-  return (
-    <span className="rounded-full bg-muted px-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-      {value}
-    </span>
-  );
-}
-
-function McpRow({
-  entry,
-  canManage,
-  toggling,
-  checkingHealth,
-  health,
-  onOpenPath,
-  onToggle,
-  onCheckHealth,
-  onRemove,
-}: {
-  entry: McpServerEntry;
-  canManage: boolean;
-  toggling: boolean;
-  checkingHealth: boolean;
-  health: McpHealthResult | null;
-  onOpenPath: (path: string) => void;
-  onToggle: (entry: McpServerEntry, nextEnabled: boolean) => void;
-  onCheckHealth: (entry: McpServerEntry) => void;
-  onRemove: (entry: McpServerEntry) => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  const tr = formatTransport(entry.transport);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(tr.detail);
-      setCopied(true);
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        setCopied(false);
-      }, 1500);
-    } catch {
-      /* ignore clipboard error */
-    }
-  };
-
-  const dimmed = entry.overriddenBy !== null || entry.enabled === false;
-  const isOn = entry.enabled === true;
-
-  return (
-    <li className={cn("flex min-w-0 flex-col gap-2 px-3 py-2.5", dimmed && "opacity-75")}>
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0 items-center">
-                <AgentLogo agent={entry.agent} size={15} />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{AGENTS[entry.agent].label}</TooltipContent>
-          </Tooltip>
-
-          <code className="truncate font-mono text-sm font-medium text-foreground">{entry.name}</code>
-
-          <McpStatusBadge enabled={entry.enabled} reason={entry.disabledReason} />
-
-          {entry.managedByNeuron ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary" className="text-[10px]">
-                  {t("extensions.managedByNeuron")}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs">{t("extensions.managedByNeuronHint")}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Badge variant="outline" className="text-[10px]">
-              {entry.pluginName
-                ? t("extensions.pluginLabel", { name: entry.pluginName })
-                : scopeLabel(entry.scope)}
-            </Badge>
-          )}
-
-          {entry.overriddenBy && (
-            <Badge variant="outline" className="border-warn/40 text-[10px] text-warn">
-              {t("extensions.overriddenBy", { scope: scopeLabel(entry.overriddenBy) })}
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {canManage && entry.canToggle && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="mr-1 inline-flex items-center">
-                  <SettingSwitch
-                    checked={isOn}
-                    disabled={toggling}
-                    onCheckedChange={(checked) => onToggle(entry, checked)}
-                    aria-label={t(isOn ? "extensions.toggleDisable" : "extensions.toggleEnable", {
-                      name: entry.name,
-                    })}
-                  />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                {t(isOn ? "extensions.toggleDisable" : "extensions.toggleEnable", { name: entry.name })}
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          {canManage && entry.canCheckHealth && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 text-muted-foreground"
-                  disabled={checkingHealth}
-                  aria-label={t("extensions.checkHealth")}
-                  onClick={() => onCheckHealth(entry)}
-                >
-                  {checkingHealth ? (
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                  ) : (
-                    <Activity className="size-3.5" aria-hidden />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {checkingHealth ? t("extensions.checkingHealth") : t("extensions.checkHealth")}
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-muted-foreground"
-                aria-label={tr.isUrl ? t("extensions.copyUrl") : t("extensions.copyCommand")}
-                onClick={() => void handleCopy()}
-              >
-                {copied ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {copied ? t("extensions.copied") : tr.isUrl ? t("extensions.copyUrl") : t("extensions.copyCommand")}
-            </TooltipContent>
-          </Tooltip>
-
-          {canManage && entry.sourcePath && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 text-muted-foreground"
-                  aria-label={t("extensions.openConfig")}
-                  onClick={() => onOpenPath(entry.sourcePath!)}
-                >
-                  <FileCode2 className="size-3.5" aria-hidden />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{entry.sourcePath}</TooltipContent>
-            </Tooltip>
-          )}
-
-          {canManage && entry.canRemove && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 text-muted-foreground hover:text-destructive"
-                  aria-label={t("extensions.removeMcpAria", { name: entry.name })}
-                  onClick={() => onRemove(entry)}
-                >
-                  <Trash2 className="size-3.5" aria-hidden />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("extensions.removeMcpAria", { name: entry.name })}</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-      </div>
-
-      {/* Command or URL */}
-      <div className="flex min-w-0 items-center gap-2 pl-5">
-        <Badge variant="secondary" className="shrink-0 gap-1 font-mono text-[10px] uppercase">
-          {tr.isUrl ? <Globe className="size-2.5" aria-hidden /> : <Terminal className="size-2.5" aria-hidden />}
-          <span>{tr.badge}</span>
-        </Badge>
-        <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={tr.detail}>
-          {tr.detail}
-        </code>
-      </div>
-
-      {/* Opt-in health result */}
-      {health && <HealthLine result={health} />}
-
-      {/* Env & header key names only */}
-      {(entry.envKeys.length > 0 || entry.headerKeys.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 pl-5">
-          {entry.envKeys.map((key) => (
-            <Tooltip key={`env:${key}`}>
-              <TooltipTrigger asChild>
-                <Badge variant="outline" className="gap-1 font-mono text-[10px] text-muted-foreground">
-                  <KeyRound className="size-2.5" aria-hidden />
-                  <span>{key}</span>
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent>{t("extensions.envKeysTitle")}</TooltipContent>
-            </Tooltip>
-          ))}
-          {entry.headerKeys.map((key) => (
-            <Tooltip key={`hdr:${key}`}>
-              <TooltipTrigger asChild>
-                <Badge variant="outline" className="gap-1 font-mono text-[10px] text-muted-foreground">
-                  <KeyRound className="size-2.5" aria-hidden />
-                  <span>{key}</span>
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent>{t("extensions.headerKeysTitle")}</TooltipContent>
-            </Tooltip>
-          ))}
-        </div>
-      )}
-    </li>
-  );
-}
-
-function HealthLine({ result }: { result: McpHealthResult }) {
-  const toneClass =
-    result.status === "ok"
-      ? "border-ok/30 bg-ok/10 text-ok"
-      : result.status === "pending"
-        ? "border-warn/30 bg-warn/10 text-warn"
-        : result.status === "error"
-          ? "border-destructive/30 bg-destructive/10 text-destructive"
-          : "border-border bg-muted/40 text-muted-foreground";
-
-  const label =
-    result.status === "ok"
-      ? t("extensions.healthOk")
-      : result.status === "pending"
-        ? t("extensions.healthPending")
-        : result.status === "disabled"
-          ? t("extensions.healthDisabled")
-          : result.status === "error"
-            ? t("extensions.healthError")
-            : t("extensions.healthUnknown");
-
-  return (
-    <div className="flex min-w-0 items-center gap-2 pl-5">
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2 py-1 text-[11px]",
-          toneClass,
-        )}
-      >
-        <span className="shrink-0 font-medium">{label}</span>
-        <span className="min-w-0 flex-1 truncate" title={result.summary}>
-          {result.summary}
-        </span>
-        <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-80">{result.latencyMs} ms</span>
-      </div>
-    </div>
-  );
-}
-
-function McpStatusBadge({ enabled, reason }: { enabled: boolean | null; reason: string | null }) {
-  if (enabled === true) {
-    return (
-      <Badge variant="outline" className="gap-1 text-[10px]">
-        <span className="size-1.5 rounded-full bg-ok" aria-hidden />
-        <span>{t("extensions.statusEnabled")}</span>
-      </Badge>
-    );
-  }
-  if (enabled === false) {
-    const badge = (
-      <Badge variant="outline" className="gap-1 text-[10px] text-muted-foreground">
-        <span className="size-1.5 rounded-full bg-muted-foreground/60" aria-hidden />
-        <span>{t("extensions.statusDisabled")}</span>
-      </Badge>
-    );
-    if (!reason) return badge;
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{badge}</TooltipTrigger>
-        <TooltipContent>{reason}</TooltipContent>
-      </Tooltip>
-    );
-  }
-  return (
-    <Badge variant="outline" className="gap-1 border-warn/40 text-[10px] text-warn">
-      <span className="size-1.5 rounded-full bg-warn" aria-hidden />
-      <span>{t("extensions.statusPending")}</span>
-    </Badge>
-  );
-}
-
-function SkillRow({
-  entry,
-  canManage,
-  onPreview,
-  onOpenPath,
-  onDelete,
-}: {
-  entry: SkillEntry;
-  canManage: boolean;
-  onPreview: (skill: SkillEntry) => void;
-  onOpenPath: (path: string) => void;
-  onDelete: (skill: SkillEntry) => void;
-}) {
-  const dimmed = entry.overriddenBy !== null;
-  const sharedLabels = entry.sharedWith.map((a) => AGENTS[a].short).join(", ");
-
-  return (
-    <li className={cn("flex min-w-0 items-start justify-between gap-2 px-3 py-2.5", dimmed && "opacity-70")}>
-      <button
-        type="button"
-        onClick={() => onPreview(entry)}
-        className="group flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0 items-center">
-                <AgentLogo agent={entry.agent} size={15} />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{AGENTS[entry.agent].label}</TooltipContent>
-          </Tooltip>
-
-          <code className="truncate font-mono text-sm font-medium text-foreground group-hover:underline">
-            {entry.name}
-          </code>
-
-          <Badge variant="outline" className="text-[10px]">
-            {entry.pluginName
-              ? t("extensions.pluginLabel", { name: entry.pluginName })
-              : scopeLabel(entry.scope)}
-          </Badge>
-
-          {entry.isSymlink && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary" className="gap-1 text-[10px]">
-                  <Link2 className="size-2.5" aria-hidden />
-                  <span>{t("extensions.symlinkBadge")}</span>
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent>{t("extensions.symlinkHint")}</TooltipContent>
-            </Tooltip>
-          )}
-
-          {entry.sharedWith.length > 0 && (
-            <Badge variant="secondary" className="gap-1 text-[10px]">
-              <span>{t("extensions.sharedWith", { agents: sharedLabels })}</span>
-            </Badge>
-          )}
-
-          {entry.overriddenBy && (
-            <Badge variant="outline" className="border-warn/40 text-[10px] text-warn">
-              {t("extensions.overriddenBy", { scope: scopeLabel(entry.overriddenBy) })}
-            </Badge>
-          )}
-        </div>
-
-        <p className="line-clamp-2 pl-5 text-xs text-muted-foreground">
-          {entry.description || t("extensions.noDescription")}
-        </p>
-
-        {entry.extraDirs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pl-5">
-            {entry.extraDirs.map((sub) => (
-              <Badge key={sub} variant="secondary" className="font-mono text-[10px]">
-                {sub}/
-              </Badge>
-            ))}
-          </div>
-        )}
-      </button>
-
-      <div className="flex shrink-0 items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-muted-foreground"
-              aria-label={t("extensions.preview")}
-              onClick={() => onPreview(entry)}
-            >
-              <Eye className="size-3.5" aria-hidden />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("extensions.preview")}</TooltipContent>
-        </Tooltip>
-
-        {canManage && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-muted-foreground"
-                aria-label={t("extensions.openFolder")}
-                onClick={() => onOpenPath(entry.dirPath)}
-              >
-                <FolderOpen className="size-3.5" aria-hidden />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{entry.dirPath}</TooltipContent>
-          </Tooltip>
-        )}
-
-        {canManage && entry.canDelete && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-muted-foreground hover:text-destructive"
-                aria-label={t("extensions.deleteSkillAria", { name: entry.name })}
-                onClick={() => onDelete(entry)}
-              >
-                <Trash2 className="size-3.5" aria-hidden />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("extensions.deleteSkillAria", { name: entry.name })}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function LocationRow({
-  loc,
-  canOpenLocal,
-  onOpenPath,
-}: {
-  loc: ExtensionLocation;
-  canOpenLocal: boolean;
-  onOpenPath: (path: string) => void;
-}) {
-  return (
-    <li className="flex min-w-0 items-center justify-between gap-2 px-3 py-2 text-xs">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <AgentLogo agent={loc.agent} size={14} className="shrink-0" />
-        <Badge variant="secondary" className="shrink-0 text-[10px]">
-          {loc.kind === "mcp" ? t("extensions.locationKindMcp") : t("extensions.locationKindSkills")}
-        </Badge>
-        <code
-          className={cn(
-            "min-w-0 flex-1 truncate font-mono text-[11px]",
-            loc.exists ? "text-foreground" : "text-muted-foreground/60",
-          )}
-          title={loc.path}
-        >
-          {loc.label}
-        </code>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        {!loc.exists ? (
-          <span className="text-[11px] text-muted-foreground/60">{t("extensions.locationMissing")}</span>
-        ) : canOpenLocal ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
-            onClick={() => onOpenPath(loc.path)}
-          >
-            <FolderOpen className="size-3" aria-hidden />
-            <span>{loc.kind === "skills" ? t("extensions.openFolder") : t("extensions.openConfig")}</span>
-          </Button>
-        ) : null}
-      </div>
-    </li>
   );
 }

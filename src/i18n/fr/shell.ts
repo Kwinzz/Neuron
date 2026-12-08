@@ -7,6 +7,7 @@ const shell = {
   navNewChatTooltip: "Nouveau chat ({combo})",
   navHome: "Accueil",
   navMemory: "Mémoire",
+  navExtensions: "Extensions",
   navSettings: "Paramètres",
   updateAvailable: "Mise à jour disponible",
   navSettingsTooltip: "Paramètres ({combo})",
@@ -238,14 +239,14 @@ const shell = {
   paletteHomeKeywords: "accueil home dashboard tableau de bord",
   paletteMemorySubtitle: "Mémoire globale partagée par les agents (memory.md, MCP)",
   paletteMemoryKeywords: "mémoire memory souvenirs règles préférences profil mcp",
+  paletteExtensionsSubtitle: "Plugins, skills et serveurs MCP des agents",
+  paletteExtensionsKeywords: "extensions plugins skills mcp serveurs marketplace boutique",
   paletteSettingsSubtitle: "Général, agents & CLI, MCP & skills, chats & contexte, appareils, notifications, mises à jour",
   paletteSettingsKeywords: "paramètres settings préférences options notifications cli générique pty",
   paletteSettingsGeneralKeywords:
     "paramètres général langue inactif arrêt arrière-plan tray démarrage windows settings general language idle stop background startup",
   paletteSettingsAgentsKeywords:
     "paramètres agents mcp claude codex antigravity agy fournisseurs installer connexion cli génériques pty ollama aider gemini commande settings providers generic cli",
-  paletteSettingsExtensionsKeywords:
-    "paramètres mcp skills serveurs plugins outils claude codex antigravity agy extensions commandes settings servers tools",
   paletteSettingsContextKeywords:
     "paramètres contexte injecté mémoire git fichiers récents context.md entre chats inter-chat settings injected context memory",
   paletteSettingsDevicesKeywords:

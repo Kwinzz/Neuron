@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Blocks, BookOpen, ExternalLink, FolderKanban, Plug } from "lucide-react";
+import { Blocks, BookOpen, ExternalLink, FolderKanban, Package, Plug } from "lucide-react";
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
 import type { SkillEntry } from "@/bindings/SkillEntry";
@@ -19,7 +19,7 @@ import { t } from "@/i18n";
 import { AGENTS } from "@/lib/agents";
 import { extensionsCacheKey, useExtensions } from "@/stores/extensions";
 import { useUi } from "@/stores/ui";
-import { scopeLabel } from "./extensionMeta";
+import { pluginSkillKey, scopeLabel } from "./extensionMeta";
 import { SkillPreviewDialog } from "./SkillPreviewDialog";
 
 interface ExtensionsIndicatorProps {
@@ -50,10 +50,18 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device }: Exte
   if (!snapshot) return null;
 
   const activeMcps = snapshot.mcps.filter((m) => m.overriddenBy === null && m.enabled !== false);
-  const customSkills = snapshot.skills.filter((s) => s.overriddenBy === null && s.scope !== "builtin");
+  const activePlugins = snapshot.plugins.filter((p) => p.enabled !== false && p.scope !== "builtin");
+  // Skills shipped by an installed plugin are summed up by their plugin's line.
+  const pluginKeys = new Set(snapshot.plugins.map((p) => pluginSkillKey(p.agent, p.name)));
+  const customSkills = snapshot.skills.filter(
+    (s) =>
+      s.overriddenBy === null &&
+      s.scope !== "builtin" &&
+      !(s.scope === "plugin" && s.pluginName !== null && pluginKeys.has(pluginSkillKey(s.agent, s.pluginName))),
+  );
   const builtinCount = snapshot.skills.filter((s) => s.overriddenBy === null && s.scope === "builtin").length;
 
-  const totalCount = activeMcps.length + customSkills.length;
+  const totalCount = activePlugins.length + activeMcps.length + customSkills.length;
   if (totalCount === 0 && builtinCount === 0) return null;
 
   const handleOpenProject = () => {
@@ -76,7 +84,11 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device }: Exte
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={t("extensions.indicatorAria", { mcp: activeMcps.length, skills: customSkills.length })}
+                aria-label={t("extensions.indicatorAria", {
+                  plugins: activePlugins.length,
+                  mcp: activeMcps.length,
+                  skills: customSkills.length,
+                })}
                 className="animate-in fade-in-0 duration-150"
               >
                 <Blocks aria-hidden />
@@ -100,6 +112,34 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device }: Exte
           </PopoverHeader>
 
           <div className="flex max-h-80 min-w-0 flex-col gap-3 overflow-y-auto p-3">
+            <section className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <Package className="size-3 shrink-0" aria-hidden />
+                <span>{t("extensions.indicatorPluginsHeading", { n: activePlugins.length })}</span>
+              </div>
+              {activePlugins.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t("extensions.indicatorNonePlugins")}</p>
+              ) : (
+                <ul className="flex min-w-0 flex-col gap-1">
+                  {activePlugins.map((p) => (
+                    <li
+                      key={`${p.scope}:${p.id}`}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1 text-xs"
+                    >
+                      <span className="truncate text-foreground">{p.displayName ?? p.name}</span>
+                      {p.components.skills > 0 && (
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          {t("extensions.pluginSkills", { n: p.components.skills })}
+                        </Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <Separator />
+
             <section className="flex min-w-0 flex-col gap-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 <Plug className="size-3 shrink-0" aria-hidden />

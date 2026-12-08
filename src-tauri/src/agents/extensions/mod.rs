@@ -6,6 +6,7 @@
 
 pub mod manage;
 pub mod mcp;
+pub mod plugins;
 pub mod skills;
 
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ use ts_rs::TS;
 
 use crate::agents::events::AgentKind;
 use crate::error::{AppError, AppResult};
+
+pub use plugins::PluginEntry;
 
 /// Maximum `SKILL.md` bytes returned for in-app preview (256 KB).
 pub const MAX_SKILL_PREVIEW_BYTES: usize = 256 * 1024;
@@ -131,6 +134,8 @@ pub struct AgentExtensionsSnapshot {
     /// Working directory scanned when scoped to a project or thread (`None` = global settings view).
     pub cwd: Option<String>,
     pub mcps: Vec<McpServerEntry>,
+    /// Plugins installed through each CLI's plugin manager (their skills are also listed in `skills`).
+    pub plugins: Vec<PluginEntry>,
     pub skills: Vec<SkillEntry>,
     pub locations: Vec<ExtensionLocation>,
     pub warnings: Vec<String>,
@@ -213,6 +218,7 @@ pub async fn snapshot(
         return AgentExtensionsSnapshot {
             cwd: cwd.map(|p| p.display().to_string()),
             mcps: Vec::new(),
+            plugins: Vec::new(),
             skills: Vec::new(),
             locations: Vec::new(),
             warnings: vec![crate::tr!("dossier personnel introuvable", "home directory not found")],
@@ -231,10 +237,32 @@ pub async fn snapshot(
         if want_codex_mcp { mcp::codex_cli_list(cwd_for_codex.as_deref()).await } else { Ok(Vec::new()) }
     };
 
+    // Installed plugins (one CLI call per agent, cached) are needed before the skills scan: their skills live in
+    // the plugin folders.
+    let plugins_future = {
+        let agents = agents.clone();
+        let home = home.clone();
+        let cwd = cwd.clone();
+        async move {
+            let lists =
+                futures_util::future::join_all(agents.iter().map(|&a| plugins::list(a, &home, cwd.as_deref()))).await;
+            let mut all = Vec::new();
+            let mut warns = Vec::new();
+            for (list, warn) in lists {
+                all.extend(list);
+                warns.extend(warn);
+            }
+            (all, warns)
+        }
+    };
+
+    let (codex_res, (plugin_list, plugin_warnings)) = tokio::join!(codex_future, plugins_future);
+
     let home_bg = home.clone();
     let cwd_bg = cwd.clone();
     let agents_bg = agents.clone();
-    let fs_future = tokio::task::spawn_blocking(move || {
+    let plugins_bg = plugin_list.clone();
+    let fs_res = tokio::task::spawn_blocking(move || {
         let mut mcps = Vec::new();
         let mut warnings = Vec::new();
         let mut locations = Vec::new();
@@ -244,15 +272,15 @@ pub async fn snapshot(
             locations.extend(mcp::locations_for(agent, &home_bg, cwd_bg.as_deref()));
             locations.extend(skills::locations_for(agent, &home_bg, cwd_bg.as_deref()));
         }
-        let skill_list = skills::collect(&agents_bg, &home_bg, cwd_bg.as_deref());
+        let skill_list = skills::collect(&agents_bg, &home_bg, cwd_bg.as_deref(), &plugins_bg);
         (mcps, skill_list, locations, warnings)
-    });
-
-    let (codex_res, fs_res) = tokio::join!(codex_future, fs_future);
+    })
+    .await;
     let (mut mcps, skill_list, locations, mut warnings) = match fs_res {
         Ok(v) => v,
         Err(err) => warnings_only_snapshot(cwd.as_deref(), format!("extensions scan failed: {err}")),
     };
+    warnings.extend(plugin_warnings);
 
     if want_codex_mcp {
         match codex_res {
@@ -288,7 +316,14 @@ pub async fn snapshot(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
-    AgentExtensionsSnapshot { cwd: cwd.map(|p| p.display().to_string()), mcps, skills: skill_list, locations, warnings }
+    AgentExtensionsSnapshot {
+        cwd: cwd.map(|p| p.display().to_string()),
+        mcps,
+        plugins: plugin_list,
+        skills: skill_list,
+        locations,
+        warnings,
+    }
 }
 
 fn warnings_only_snapshot(
@@ -330,6 +365,10 @@ fn allowed_canonical_skill_paths(home: &Path, extra_cwds: &[PathBuf]) -> Vec<Pat
         }
     };
 
+    // Plugin folders installed by the CLIs (cache / synced / marketplaces): readable, never deletable.
+    for root in plugins::plugin_roots(home) {
+        push_canon(&root);
+    }
     for root in allowed_skill_roots(home, extra_cwds) {
         push_canon(&root);
         let Ok(entries) = std::fs::read_dir(&root) else { continue };

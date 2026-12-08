@@ -7,9 +7,11 @@ import type { AgentKind } from "@/bindings/AgentKind";
  * - thread: an existing chat
  * - project: a project page (context.md editor, git snapshot, chats)
  * - memory: global memory (~/.neuron/memory.md) and its MCP server
+ * - extensions: plugins, skills and MCP servers of every agent
  * - settings: Paramètres
  */
 export type ProjectTab = "context" | "chats" | "extensions";
+export type ExtensionsTab = "plugins" | "skills" | "mcp";
 
 export type View =
   | { kind: "home" }
@@ -18,19 +20,20 @@ export type View =
   | { kind: "thread"; id: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
   | { kind: "memory" }
+  | { kind: "extensions"; tab?: ExtensionsTab }
   | { kind: "settings"; section?: SettingsSectionTarget };
 
 export type SettingsSection =
   | "general"
   | "agents"
-  | "extensions"
   | "context"
   | "devices"
   | "notifications"
   | "updates";
 
-/** Includes legacy section ids (redirected by `resolveSettingsSection`) so existing callers keep working. */
-export type SettingsSectionTarget = SettingsSection | "background" | "shortcuts" | "costs" | "generic";
+/** Includes legacy section ids (redirected by `resolveSettingsSection`) so existing callers keep working;
+ *  `extensions` moved to its own view (`openSettings("extensions")` opens it). */
+export type SettingsSectionTarget = SettingsSection | "background" | "shortcuts" | "costs" | "generic" | "extensions";
 
 export function resolveSettingsSection(section?: SettingsSectionTarget): SettingsSection {
   if (!section) return "general";
@@ -38,6 +41,7 @@ export function resolveSettingsSection(section?: SettingsSectionTarget): Setting
   if (section === "shortcuts") return "notifications";
   if (section === "generic") return "agents";
   if (section === "costs") return "updates";
+  if (section === "extensions") return "agents";
   return section;
 }
 
@@ -104,7 +108,13 @@ export const useUi = create<UiState>((set, get) => ({
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen, paletteOpen: false }),
   openSettings: (section) =>
-    get().navigate(section ? { kind: "settings", section: resolveSettingsSection(section) } : { kind: "settings" }),
+    get().navigate(
+      section === "extensions"
+        ? { kind: "extensions" }
+        : section
+          ? { kind: "settings", section: resolveSettingsSection(section) }
+          : { kind: "settings" },
+    ),
   togglePalette: () => set({ paletteOpen: !get().paletteOpen }),
   setDockOpen: (dockOpen) => {
     writeDockPref(dockOpen);

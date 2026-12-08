@@ -432,6 +432,8 @@ mod tests {
             "check_mcp_health",
             "create_skill",
             "delete_skill",
+            "set_plugin_enabled",
+            "uninstall_plugin",
             "update_app_settings",
             "install_agent",
             "open_memory_file",

@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::agents::events::AgentKind;
 use crate::agents::extensions::manage::{self, AddMcpServerInput, CreateSkillInput, McpHealthResult};
-use crate::agents::extensions::{self, AgentExtensionsSnapshot, ExtensionScope, SkillDocument};
+use crate::agents::extensions::{self, AgentExtensionsSnapshot, ExtensionScope, SkillDocument, plugins};
 use crate::db::{projects, threads};
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Shared};
@@ -223,4 +223,32 @@ pub async fn delete_skill(state: State<'_, Shared>, file_path: String, project_i
     tokio::task::spawn_blocking(move || manage::delete_skill(&target, &home, &cwds)).await??;
     crate::agents::slash::invalidate(None, None);
     Ok(())
+}
+
+/// Enable or disable an installed plugin through its CLI (`claude plugin enable|disable`, `agy plugin …`). Local only.
+#[tauri::command]
+pub async fn set_plugin_enabled(
+    state: State<'_, Shared>,
+    agent: AgentKind,
+    id: String,
+    scope: ExtensionScope,
+    enabled: bool,
+    project_id: Option<String>,
+) -> AppResult<()> {
+    let cwd = resolve_cwd(&state, project_id, None).await?;
+    plugins::set_enabled(agent, &id, scope, enabled, cwd.as_deref()).await
+}
+
+/// Uninstall a plugin through its CLI (`claude plugin uninstall`, `codex plugin remove`, `agy plugin uninstall`).
+/// Local only.
+#[tauri::command]
+pub async fn uninstall_plugin(
+    state: State<'_, Shared>,
+    agent: AgentKind,
+    id: String,
+    scope: ExtensionScope,
+    project_id: Option<String>,
+) -> AppResult<()> {
+    let cwd = resolve_cwd(&state, project_id, None).await?;
+    plugins::uninstall(agent, &id, scope, cwd.as_deref()).await
 }

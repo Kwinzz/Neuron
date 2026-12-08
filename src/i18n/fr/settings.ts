@@ -11,7 +11,6 @@ const settings = {
   navLabel: "Sections des paramètres",
   navGeneral: "Général",
   navAgents: "Agents & CLI",
-  navExtensions: "MCP & Skills",
   navContext: "Chats & contexte",
   navDevices: "Appareils",
   navNotifications: "Notifications & raccourcis",

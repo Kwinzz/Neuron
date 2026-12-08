@@ -4,9 +4,9 @@ import type fr from "../fr/extensions";
 /** Namespace « extensions » — English (same keys as French). */
 const extensions: Translation<typeof fr> = {
   // Section & headers
-  title: "MCP & Skills",
+  title: "Plugins, skills & MCP",
   settingsDescription:
-    "Global MCP servers and skills detected across Claude Code, Antigravity, and Codex. Secret values (env vars and headers) are never shown.",
+    "Global plugins, skills and MCP servers detected across Claude Code, Antigravity, and Codex. Secret values (env vars and headers) are never shown.",
   projectDescription:
     "MCP servers and skills defined in this project, alongside those inherited from your global configuration.",
   tabLabel: "MCP & Skills",
@@ -74,10 +74,10 @@ const extensions: Translation<typeof fr> = {
   previewEmpty: "This file is empty.",
 
   // Chat header popover (ExtensionsIndicator)
-  indicatorButton: "MCP & Skills",
-  indicatorTooltip: "MCP servers and skills available for this agent",
-  indicatorAria: (v) => `MCP and skills (${v.mcp} MCP, ${v.skills} skills)`,
-  indicatorTitle: "Active MCP & Skills",
+  indicatorButton: "Extensions",
+  indicatorTooltip: "Plugins, skills and MCP servers available for this agent",
+  indicatorAria: (v) => `Extensions (${v.plugins} plugins, ${v.mcp} MCP, ${v.skills} skills)`,
+  indicatorTitle: "Active extensions",
   indicatorSubtitle: "Available for {agent} in this chat",
   indicatorMcpHeading: (v) => `MCP Servers (${v.n})`,
   indicatorSkillsHeading: (v) => `Skills (${v.n})`,
@@ -86,7 +86,7 @@ const extensions: Translation<typeof fr> = {
   indicatorNoneMcp: "No active MCP servers.",
   indicatorNoneSkills: "No custom skills.",
   indicatorOpenProject: "View in project",
-  indicatorOpenSettings: "All MCP & Skills",
+  indicatorOpenSettings: "All extensions",
   indicatorRemoteNote: "Inspected on the device hosting the agent.",
 
   // Lot 2 — Management actions & badges
@@ -187,6 +187,46 @@ const extensions: Translation<typeof fr> = {
   deleteSkillDeleting: "Deleting…",
   deleteSkillSuccess: "Skill “{name}” deleted",
   deleteSkillFailed: "Couldn't delete skill",
+  // Extensions view & plugins
+  viewTitle: "Extensions",
+  viewSubtitle: "Plugins, skills and MCP servers of Claude Code, Antigravity and Codex, all in one place.",
+  tabPlugins: "Plugins",
+  groupPersonal: "Personal",
+  groupFromPlugins: "Provided by plugins",
+  groupBuiltinPlugins: (v) => `Built into the CLIs (${v.n})`,
+  pluginSkills: (v) => (Number(v.n) === 1 ? "1 skill" : `${v.n} skills`),
+  pluginCommands: (v) => (Number(v.n) === 1 ? "1 command" : `${v.n} commands`),
+  pluginAgents: (v) => (Number(v.n) === 1 ? "1 subagent" : `${v.n} subagents`),
+  pluginMcp: (v) => (Number(v.n) === 1 ? "1 MCP server" : `${v.n} MCP servers`),
+  pluginApps: (v) => (Number(v.n) === 1 ? "1 connector" : `${v.n} connectors`),
+  pluginLsp: (v) => (Number(v.n) === 1 ? "1 language server" : `${v.n} language servers`),
+  pluginHooks: "Hooks",
+  pluginHooksHint: "Runs commands automatically at certain points of the session.",
+  pluginContextTokens: "≈ {n} tokens / session",
+  pluginContextTokensHint:
+    "Added to the context of every session while the plugin is enabled (Claude Code catalog estimate).",
+  pluginSynced: "Claude account",
+  pluginSyncedHint: "Installed from your Claude account or organization: manage it on claude.ai.",
+  pluginBy: "by {author}",
+  pluginShowSkills: (v) => `Show its skills (${v.n})`,
+  pluginHideSkills: "Hide its skills",
+  pluginHomepage: "Plugin page",
+  pluginToggledEnabled: "Plugin “{name}” enabled",
+  pluginToggledDisabled: "Plugin “{name}” disabled",
+  pluginToggleFailed: "Couldn't change the plugin's state",
+  pluginNextSession: "Applies from the agent's next session.",
+  uninstallPluginAria: "Uninstall {name}",
+  uninstallPluginTitle: "Uninstall the “{name}” plugin?",
+  uninstallPluginDescription:
+    "The plugin and everything it brings (skills, commands, MCP servers…) will be removed from {agent} through its official CLI.",
+  uninstallPluginConfirm: "Uninstall",
+  uninstallPluginRemoving: "Uninstalling…",
+  uninstallPluginSuccess: "Plugin “{name}” uninstalled",
+  uninstallPluginFailed: "Couldn't uninstall the plugin",
+  emptyPlugins:
+    "No plugin installed. Until Neuron's store lands: claude plugin install, codex plugin add or agy plugin install.",
+  indicatorPluginsHeading: (v) => `Plugins (${v.n})`,
+  indicatorNonePlugins: "No active plugin.",
 };
 
 export default extensions;
