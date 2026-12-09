@@ -3,7 +3,9 @@ import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
+import { deviceOfThread } from "@/lib/deviceRouting";
 import { formatInteger, formatPercent, formatRelative, formatTokens } from "@/lib/format";
+import { useLive } from "@/stores/live";
 import { findModel, useDeviceProviders } from "@/stores/models";
 
 const WARN_PERCENT = 80;
@@ -19,11 +21,12 @@ interface ContextMeterProps {
   agent: AgentKind;
   model: string | null;
   device: string | null;
+  side?: "top" | "bottom";
   className?: string;
 }
 
 /**
- * Compact context-window fullness indicator (ring + text label, never colour alone) with detailed tooltip.
+ * Icon-only context-window progress ring in the composer, with full token / window / compaction details on hover.
  * Hidden before the chat has received any context usage reading.
  */
 export const ContextMeter = memo(function ContextMeter({
@@ -34,6 +37,7 @@ export const ContextMeter = memo(function ContextMeter({
   agent,
   model,
   device,
+  side = "top",
   className,
 }: ContextMeterProps) {
   const providers = useDeviceProviders(device);
@@ -48,7 +52,7 @@ export const ContextMeter = memo(function ContextMeter({
       ? "text-destructive"
       : percent !== null && percent >= WARN_PERCENT
         ? "text-warn"
-        : "text-muted-foreground";
+        : "text-muted-foreground hover:text-foreground";
 
   const label =
     hasWindow && ratio !== null
@@ -68,19 +72,18 @@ export const ContextMeter = memo(function ContextMeter({
           tabIndex={0}
           role="status"
           aria-label={t("chat.contextMeterAria", { label })}
+          onClick={(e) => e.stopPropagation()}
           className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-md font-mono tabular-nums outline-none",
-            "focus-visible:ring-2 focus-visible:ring-ring/50",
-            "px-1.5 py-1 text-xs",
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none",
+            "transition-colors duration-150 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50",
             toneClass,
             className,
           )}
         >
-          <ContextRing ratio={ratio} size={14} />
-          <span className="truncate">{label}</span>
+          <ContextRing ratio={ratio} size={16} />
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-xs flex-col items-start gap-1">
+      <TooltipContent side={side} sideOffset={8} className="max-w-xs flex-col items-start gap-1">
         <span className="font-mono tabular-nums">
           {hasWindow && ratio !== null
             ? t("chat.contextTokensOfWindow", {
@@ -106,6 +109,30 @@ export const ContextMeter = memo(function ContextMeter({
   );
 });
 
+/** Subscribes to a chat's context usage itself so the composer never re-renders on token updates. */
+export const ComposerContextMeter = memo(function ComposerContextMeter({ threadId }: { threadId: string }) {
+  const usedTokens = useLive((s) => s.threads[threadId]?.contextTokens ?? null);
+  const windowTokens = useLive((s) => s.threads[threadId]?.contextWindow ?? null);
+  const compactPercent = useLive((s) => s.threads[threadId]?.contextCompactPercent ?? null);
+  const compactedAt = useLive((s) => s.threads[threadId]?.contextCompactedAt ?? null);
+  const agent = useLive((s) => s.threads[threadId]?.agent ?? null);
+  const model = useLive((s) => s.threads[threadId]?.model ?? null);
+
+  if (usedTokens === null || agent === null) return null;
+
+  return (
+    <ContextMeter
+      usedTokens={usedTokens}
+      windowTokens={windowTokens}
+      compactPercent={compactPercent}
+      compactedAt={compactedAt}
+      agent={agent}
+      model={model}
+      device={deviceOfThread(threadId)}
+    />
+  );
+});
+
 function ContextRing({ ratio, size }: { ratio: number | null; size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className="shrink-0" aria-hidden>
@@ -122,17 +149,20 @@ function ContextRing({ ratio, size }: { ratio: number | null; size: number }) {
       ) : (
         <>
           <circle cx={8} cy={8} r={RING_RADIUS} stroke="currentColor" strokeOpacity={0.22} strokeWidth={2} />
-          <circle
-            cx={8}
-            cy={8}
-            r={RING_RADIUS}
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeDasharray={RING_CIRCUMFERENCE}
-            strokeDashoffset={RING_CIRCUMFERENCE * (1 - ratio)}
-            transform="rotate(-90 8 8)"
-          />
+          {ratio > 0 && (
+            <circle
+              cx={8}
+              cy={8}
+              r={RING_RADIUS}
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeDasharray={RING_CIRCUMFERENCE}
+              strokeDashoffset={RING_CIRCUMFERENCE * (1 - ratio)}
+              transform="rotate(-90 8 8)"
+              className="transition-[stroke-dashoffset] duration-150"
+            />
+          )}
         </>
       )}
     </svg>

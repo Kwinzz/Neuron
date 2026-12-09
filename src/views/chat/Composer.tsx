@@ -40,6 +40,7 @@ import {
   InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group";
+import { ComposerContextMeter } from "@/components/chat/ContextMeter";
 import { ThreadSettingsBar } from "@/components/chat/ThreadSettingsBar";
 import { ComposerContextIndicator } from "@/components/context/ComposerContextIndicator";
 import { events, ipc, ipcErrorMessage } from "@/lib/ipc";
@@ -779,7 +780,7 @@ export const Composer = memo(function Composer({
               }
               className="min-h-0 max-h-[60vh] flex-none overflow-y-auto px-3.5 pt-3 text-sm leading-6 field-sizing-fixed"
             />
-            <InputGroupAddon align="block-end" className="@container/composer">
+            <InputGroupAddon align="block-end">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <InputGroupButton
                   variant="ghost"
@@ -794,6 +795,7 @@ export const Composer = memo(function Composer({
                 {toolbar ?? (threadId ? <ThreadSettingsBar threadId={threadId} /> : null)}
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {threadId && <ComposerContextMeter threadId={threadId} />}
                 {threadId && <ComposerContextIndicator threadId={threadId} />}
                 {active && threadId && (
                   <InputGroupButton

@@ -2,7 +2,6 @@ import { IS_LINUX } from "@/lib/platform";
 import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import { useScrollerHeightVar } from "@/hooks/useScrollerHeightVar";
-import { ContextMeter } from "@/components/chat/ContextMeter";
 import { ExtensionsIndicator } from "@/components/extensions/ExtensionsIndicator";
 import {
   Archive,
@@ -298,17 +297,6 @@ export const ThreadHeader = memo(function ThreadHeader({
               <span className="size-1.5 shrink-0 rounded-full bg-live animate-pulse" aria-hidden />
               <span className="truncate">{t("chat.backgroundTaskCount", { n: live.backgroundTasks })}</span>
             </Badge>
-          )}
-          {live.contextTokens !== null && (
-            <ContextMeter
-              usedTokens={live.contextTokens}
-              windowTokens={live.contextWindow}
-              compactPercent={live.contextCompactPercent}
-              compactedAt={live.contextCompactedAt}
-              agent={live.agent}
-              model={live.model}
-              device={device}
-            />
           )}
           <HeaderUsage agent={live.agent} model={live.model} tokens={live.tokens} costUsd={live.costUsd} />
           <ExtensionsIndicator

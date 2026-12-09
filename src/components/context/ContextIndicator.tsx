@@ -27,8 +27,7 @@ interface LoadedContext {
 }
 
 /**
- * Small trigger in the composer's bottom row (existing chats with context) + the frozen context in a popover.
- * The label collapses to icon-only when the `composer` container is narrow.
+ * Icon-only trigger in the composer's bottom row (existing chats with context) + the frozen context in a popover.
  */
 export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps) {
   const [loaded, setLoaded] = useState<LoadedContext | null>(null);
@@ -72,12 +71,11 @@ export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps)
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
-              size="sm"
+              size="icon-sm"
               aria-label={t("project.ctxIndicatorAria", { n: count })}
-              className="h-7 gap-1.5 px-2 text-xs font-normal text-muted-foreground transition-colors duration-150 hover:text-foreground data-[state=open]:text-foreground @max-lg/composer:px-1.5"
+              className="size-7 rounded-full text-muted-foreground transition-colors duration-150 hover:text-foreground data-[state=open]:text-foreground"
             >
               <Layers className="size-3.5" aria-hidden />
-              <span className="hidden @lg/composer:inline">{t("project.ctxButton")}</span>
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
