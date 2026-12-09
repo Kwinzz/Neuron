@@ -224,6 +224,22 @@ pub fn context_window_of(model: &str) -> Option<i64> {
     })
 }
 
+/// Sanity check on a reported single-request context size against the model's context window.
+///
+/// An API call cannot exceed the model's input window (plus output headroom). Values well above `window`
+/// indicate a cumulative session total leaked by a CLI (e.g. Antigravity's `result.usage`) and must be
+/// ignored instead of displayed as `100 M / 1 M`.
+pub fn is_plausible_context_tokens(used: i64, window: i64) -> bool {
+    if used < 0 {
+        return false;
+    }
+    if window <= 0 {
+        return true;
+    }
+    let ceiling = window.saturating_add(window / 4).max(window.saturating_add(131_072));
+    used <= ceiling
+}
+
 /// Estimated cost of a usage (tokens are already split: `input` excludes cache reads).
 pub fn estimate(model: &str, u: &TokenUsage) -> Option<f64> {
     let price = price_of(model)?;

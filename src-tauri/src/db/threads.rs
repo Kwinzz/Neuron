@@ -147,7 +147,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
 }
 
 /// Fill `context_window` (fallback for Antigravity, whose CLI doesn't report it) and
-/// `context_compact_percent` (observed per-model thresholds in `settings`) on thread summaries.
+/// `context_compact_percent` (observed per-model thresholds in `settings`) on thread summaries,
+/// and drop implausible cumulative `context_tokens` left in SQLite by older builds.
 fn attach_context_meta(conn: &Connection, threads: &mut [ThreadSummary]) {
     if threads.is_empty() {
         return;
@@ -161,6 +162,11 @@ fn attach_context_meta(conn: &Connection, threads: &mut [ThreadSummary]) {
             if !compact_map.is_empty() {
                 t.context_compact_percent = compact_map.get(model).copied();
             }
+        }
+        if let (Some(used), Some(win)) = (t.context_tokens, t.context_window)
+            && !crate::pricing::is_plausible_context_tokens(used, win)
+        {
+            t.context_tokens = None;
         }
     }
 }
@@ -1031,14 +1037,21 @@ mod tests {
                 "INSERT INTO threads (id, agent, model, title, status, created_at, updated_at, context_tokens, context_window)
                  VALUES ('t-gem', 'antigravity', 'gemini-4-neon-high', 'Gem', 'done', 1, 2, 12000, NULL),
                         ('t-custom', 'antigravity', 'gemini-4-neon-high', 'Custom', 'done', 1, 3, 12000, 500000),
-                        ('t-claude', 'claude_code', 'claude-opus-5-5', 'Claude', 'done', 1, 4, 12000, NULL)",
+                        ('t-claude', 'claude_code', 'claude-opus-5-5', 'Claude', 'done', 1, 4, 12000, NULL),
+                        ('t-high', 'antigravity', 'gemini-4-neon-high', 'High', 'done', 1, 5, 950000, NULL),
+                        ('t-corrupt-1', 'antigravity', 'gemini-4-neon-high', 'Corrupt1', 'done', 1, 6, 1400000, NULL),
+                        ('t-corrupt-2', 'antigravity', 'gemini-4-neon-high', 'Corrupt2', 'done', 1, 7, 100000000, 1048576)",
                 [],
             )?;
             assert_eq!(get(conn, "t-gem")?.unwrap().context_window, Some(1_048_576));
             assert_eq!(get(conn, "t-custom")?.unwrap().context_window, Some(500_000));
             assert_eq!(get(conn, "t-claude")?.unwrap().context_window, None);
+            assert_eq!(get(conn, "t-high")?.unwrap().context_tokens, Some(950_000));
+            assert_eq!(get(conn, "t-corrupt-1")?.unwrap().context_tokens, None);
+            assert_eq!(get(conn, "t-corrupt-2")?.unwrap().context_tokens, None);
             let recent = list_recent(conn, 10)?;
             assert_eq!(recent.iter().find(|t| t.id == "t-gem").unwrap().context_window, Some(1_048_576));
+            assert_eq!(recent.iter().find(|t| t.id == "t-corrupt-1").unwrap().context_tokens, None);
             Ok(())
         })
         .await

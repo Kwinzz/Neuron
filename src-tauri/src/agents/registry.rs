@@ -1232,8 +1232,13 @@ impl AgentRegistry {
         // Background tool calls launched by THIS process (kept locally too so Exited cleans them up even after shutdown).
         let mut bg_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         // Latest context window usage for this thread (deduplicated before persisting/emitting).
-        let mut ctx_used: Option<i64> = rt.context_tokens;
-        let mut ctx_window: Option<i64> = rt.context_window;
+        let mut ctx_window: Option<i64> = rt.context_window.or_else(|| {
+            (rt.agent == AgentKind::Antigravity)
+                .then(|| model.as_deref().and_then(crate::pricing::context_window_of))
+                .flatten()
+        });
+        let mut ctx_used: Option<i64> =
+            rt.context_tokens.filter(|&u| ctx_window.is_none_or(|w| crate::pricing::is_plausible_context_tokens(u, w)));
         let mut ctx_compacted_at: Option<i64> = rt.context_compacted_at;
         let mut ctx_compact_percent: Option<u8> = match model.as_deref() {
             Some(m) => {
@@ -1960,12 +1965,23 @@ impl AgentRegistry {
                     events::emit(sink, crate::agents::antigravity::quota::QUOTAS_CHANGED_EVENT, &());
                 }
                 AdapterEvent::ContextUsage { used_tokens, window_tokens } => {
-                    ctx_used = Some(used_tokens);
                     if let Some(w) = window_tokens.filter(|&w| w > 0) {
                         ctx_window = Some(w);
                     } else if ctx_window.is_none() && rt.agent == AgentKind::Antigravity {
                         ctx_window = model.as_deref().and_then(crate::pricing::context_window_of);
                     }
+                    if let Some(w) = ctx_window.filter(|&w| w > 0)
+                        && !crate::pricing::is_plausible_context_tokens(used_tokens, w)
+                    {
+                        tracing::debug!(
+                            thread = %id,
+                            used_tokens,
+                            window = w,
+                            "ignoring implausible context_tokens reading"
+                        );
+                        continue;
+                    }
+                    ctx_used = Some(used_tokens);
                     if let (Some(pre), Some(w), Some(m)) =
                         (pending_auto_compact_pre, ctx_window.filter(|&w| w > 0), model.as_deref())
                     {
@@ -2758,6 +2774,9 @@ mod tests {
             .send(AdapterEvent::SessionInit { session_ref: "conv-1".into(), model: Some("gemini-4-neon-high".into()) })
             .unwrap();
         ev_tx.send(AdapterEvent::ContextUsage { used_tokens: 42_000, window_tokens: None }).unwrap();
+        // Implausible cumulative totals (e.g. 1.4M or 100M on a 1M window) must be ignored.
+        ev_tx.send(AdapterEvent::ContextUsage { used_tokens: 1_400_000, window_tokens: None }).unwrap();
+        ev_tx.send(AdapterEvent::ContextUsage { used_tokens: 100_000_000, window_tokens: None }).unwrap();
         ev_tx.send(AdapterEvent::Exited { code: Some(0), stderr_tail: String::new() }).unwrap();
         drop(ev_tx);
         pump_handle.await.unwrap();

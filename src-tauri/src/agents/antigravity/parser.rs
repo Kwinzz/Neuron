@@ -31,8 +31,6 @@ pub struct AntigravityParser {
     started_tools: HashSet<u64>,
     finished_tools: HashSet<u64>,
     turn_usage: TokenUsage,
-    /// True once at least one step in the current turn reported per-step usage (used for context size).
-    turn_saw_step_context: bool,
     /// Roles defined via `define_subagent` (`Name` → `Description`).
     defined_roles: HashMap<String, String>,
     /// Running sub-agents.
@@ -47,7 +45,8 @@ fn u(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Context tokens from an Antigravity `usage` object (`step_update.usage` or fallback `result.usage`).
+/// Context tokens from one main-agent `step_update.usage` (`agent_response` only — `result.usage` is
+/// cumulative over the whole session and must never be used as a context size).
 fn context_from_usage(usage: Option<&Value>) -> Option<i64> {
     let u_ = usage?;
     let input = u(u_, "input_tokens") + u(u_, "cache_read_tokens");
@@ -97,7 +96,6 @@ impl AntigravityParser {
             started_tools: HashSet::new(),
             finished_tools: HashSet::new(),
             turn_usage: TokenUsage::default(),
-            turn_saw_step_context: false,
             defined_roles: HashMap::new(),
             subagents: Vec::new(),
             conv_to_node: HashMap::new(),
@@ -134,7 +132,7 @@ impl AntigravityParser {
         }
     }
 
-    fn add_usage(&mut self, usage: Option<&Value>, out: &mut Vec<AdapterEvent>) {
+    fn add_usage(&mut self, usage: Option<&Value>, track_context: bool, out: &mut Vec<AdapterEvent>) {
         if let Some(u_) = usage {
             self.turn_usage.add(&TokenUsage {
                 input: u(u_, "input_tokens"),
@@ -143,8 +141,7 @@ impl AntigravityParser {
                 cache_write: 0,
                 cost_usd: 0.0,
             });
-            if let Some(used_tokens) = context_from_usage(Some(u_)) {
-                self.turn_saw_step_context = true;
+            if track_context && let Some(used_tokens) = context_from_usage(Some(u_)) {
                 out.push(AdapterEvent::ContextUsage { used_tokens, window_tokens: None });
             }
         }
@@ -169,7 +166,7 @@ impl AntigravityParser {
                     });
                 }
                 if done {
-                    self.add_usage(s.get("usage"), &mut out);
+                    self.add_usage(s.get("usage"), true, &mut out);
                     if let Some(text) = self.texts.remove(&step).filter(|t| !t.trim().is_empty()) {
                         out.push(AdapterEvent::BlockCompleted {
                             item_id: self.id(step),
@@ -240,7 +237,7 @@ impl AntigravityParser {
                     });
                 }
                 if done && self.finished_tools.insert(step) {
-                    self.add_usage(s.get("usage"), &mut out);
+                    self.add_usage(s.get("usage"), false, &mut out);
                     let is_error = state != "DONE";
                     let output = s.pointer("/tool_info/output").and_then(Value::as_str).unwrap_or_default();
                     if name == "manage_subagents" && !is_error {
@@ -383,7 +380,7 @@ impl AntigravityParser {
                     }
                 }
                 if done && self.finished_tools.insert(step) {
-                    self.add_usage(s.get("usage"), &mut out);
+                    self.add_usage(s.get("usage"), false, &mut out);
                     let is_error = state != "DONE";
                     for (i, sub) in subs.iter().enumerate() {
                         let node_id = format!("{launcher}:{i}");
@@ -458,12 +455,8 @@ impl AntigravityParser {
         // Sub-agents still listed: the turn is over, so are they.
         let mut out = self.end_subagents(SubagentStatus::Completed, |_| true);
         let usage = std::mem::take(&mut self.turn_usage);
-        let saw_step = std::mem::take(&mut self.turn_saw_step_context);
-        if !saw_step {
-            if let Some(used_tokens) = context_from_usage(r.get("usage")) {
-                out.push(AdapterEvent::ContextUsage { used_tokens, window_tokens: None });
-            }
-        }
+        // Never fall back to `r["usage"]` for ContextUsage: Antigravity's `result.usage` is cumulative
+        // across every step of the entire conversation, not the active context window size.
         self.texts.clear();
         let ok = r.get("status").and_then(Value::as_str) == Some("SUCCESS");
         let empty_response = r.get("response").and_then(Value::as_str).unwrap_or_default().trim().is_empty();
@@ -766,5 +759,55 @@ mod tests {
         let mut p2 = AntigravityParser::new("e");
         let failed = p2.feed(r#"{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"steps":[{"status":"done","title":"Bad"}]}}}}"#);
         assert!(!failed.iter().any(|e| matches!(e, AdapterEvent::TaskPlan(_))));
+    }
+
+    #[test]
+    fn result_without_step_usage_does_not_emit_cumulative_context() {
+        let mut p = AntigravityParser::new("n");
+        let ev = p.feed(
+            r#"{"event":"result","result":{"status":"ERROR","error":"stopped","usage":{"input_tokens":5000000,"cache_read_tokens":95000000,"output_tokens":40000,"total_tokens":5040000}}}"#,
+        );
+        assert!(!ev.iter().any(|e| matches!(e, AdapterEvent::ContextUsage { .. })));
+    }
+
+    #[test]
+    fn subagent_and_tool_step_usage_do_not_overwrite_context() {
+        let mut p = AntigravityParser::new("n");
+        let ev_agent = p.feed(
+            r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"hi","usage":{"input_tokens":12000,"cache_read_tokens":30000,"output_tokens":200}}}"#,
+        );
+        let ev_tool = p.feed(
+            r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","output":"ok"},"usage":{"input_tokens":500,"cache_read_tokens":0,"output_tokens":50}}}"#,
+        );
+        let ev_sub = p.feed(
+            r#"{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"role":"Helper"}]},"usage":{"input_tokens":400000,"cache_read_tokens":2000000,"output_tokens":5000}}}"#,
+        );
+        let ev_res = p.feed(
+            r#"{"event":"result","result":{"status":"SUCCESS","response":"hi","usage":{"input_tokens":412500,"cache_read_tokens":2030000,"output_tokens":5250}}}"#,
+        );
+
+        let all_ctx: Vec<i64> = ev_agent
+            .iter()
+            .chain(&ev_tool)
+            .chain(&ev_sub)
+            .chain(&ev_res)
+            .filter_map(|e| match e {
+                AdapterEvent::ContextUsage { used_tokens, .. } => Some(*used_tokens),
+                _ => None,
+            })
+            .collect();
+        // Only the main agent_response step emits ContextUsage.
+        assert_eq!(all_ctx, [42_200]);
+
+        // Tool and subagent tokens still count toward per-turn billing.
+        let turn_usage = ev_res
+            .iter()
+            .find_map(|e| match e {
+                AdapterEvent::TurnComplete { usage, .. } => Some(usage),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(turn_usage.input, 12_000 + 500 + 400_000);
+        assert_eq!(turn_usage.cache_read, 30_000 + 2_000_000);
     }
 }
