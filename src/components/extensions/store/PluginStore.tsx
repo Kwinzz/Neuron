@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { AlertCircle, Loader2, RefreshCw, Search, Store, TriangleAlert, X } from "lucide-react";
+import { AlertCircle, Loader2, Plus, RefreshCw, Search, Store, TriangleAlert, X } from "lucide-react";
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
 import type { CatalogPlugin } from "@/bindings/CatalogPlugin";
@@ -46,6 +46,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
 
   const [selectedPlugin, setSelectedPlugin] = useState<CatalogPlugin | null>(null);
   const [installTarget, setInstallTarget] = useState<CatalogPlugin | null>(null);
+  const [sourcesRequest, setSourcesRequest] = useState<{ seq: number; agent?: AgentKind; source?: string } | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -129,7 +130,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
             aria-hidden
           />
           <Input
-            type="search"
+            type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t("extensions.storeSearchPlaceholder")}
@@ -277,9 +278,33 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
         </div>
       ) : items.length === 0 && error === null ? (
         <CardEmpty icon={Store}>
-          {debouncedQuery
-            ? t("extensions.storeEmptySearch", { query: debouncedQuery })
-            : t("extensions.storeEmpty")}
+          <div className="flex flex-col items-start gap-2">
+            <span>
+              {debouncedQuery
+                ? t("extensions.storeEmptySearch", { query: debouncedQuery })
+                : t("extensions.storeEmpty")}
+            </span>
+            {debouncedQuery && (
+              <>
+                <span className="text-xs text-muted-foreground/85">{t("extensions.storeEmptySearchHint")}</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    setSourcesRequest((prev) => ({
+                      seq: (prev?.seq ?? 0) + 1,
+                      agent: agent ?? "claude_code",
+                      source: debouncedQuery.includes("/") ? debouncedQuery : undefined,
+                    }))
+                  }
+                >
+                  <Plus className="size-3" aria-hidden />
+                  <span>{t("extensions.storeAddSourceCta")}</span>
+                </Button>
+              </>
+            )}
+          </div>
         </CardEmpty>
       ) : items.length > 0 ? (
         <>
@@ -313,7 +338,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
       {/* Secondary management cards */}
       <div className="flex min-w-0 flex-col gap-4">
         <AntigravityInstallCard onMutated={handleMutated} />
-        <MarketplacesCard onMutated={handleMutated} />
+        <MarketplacesCard onMutated={handleMutated} openRequest={sourcesRequest} />
       </div>
 
       {/* Plugin detail sheet */}

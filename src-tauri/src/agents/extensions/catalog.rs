@@ -26,8 +26,12 @@ use super::plugins::{self, PluginComponents};
 
 /// `codex plugin list --available` refreshes its marketplaces first: well over a minute on a cold cache.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(300);
-/// How long a search waits for a catalog being read before answering with what it has (`CatalogPage.loading`).
-const SEARCH_WAIT: Duration = Duration::from_secs(6);
+/// Wait budget on a *newly launched* cold fetch when nothing is cached yet:
+/// Claude finishes in ~2 s; Codex takes 1–2 min so searches must never stall on it.
+const COLD_CLAUDE_WAIT: Duration = Duration::from_secs(4);
+const COLD_CODEX_WAIT: Duration = Duration::from_millis(400);
+/// Wait budget when a background fetch is already in progress (keeps search typing instant).
+const PENDING_PEEK_WAIT: Duration = Duration::from_millis(10);
 const CATALOG_TTL: Duration = Duration::from_secs(10 * 60);
 const MUTATION_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_PAGE: u32 = 100;
@@ -190,13 +194,14 @@ fn disk_cache_path(data_dir: &Path, agent: AgentKind) -> PathBuf {
     data_dir.join(format!("plugin-catalog-{tag}.json"))
 }
 
-/// The read in progress for `agent`, started if needed. It runs in its own task (the CLI keeps being drained
-/// even when no search waits any more) and stores its result in memory and on disk.
-fn pending_fetch(agent: AgentKind, home: &Path, data_dir: &Path) -> Option<PendingFetch> {
+/// The read in progress for `agent`, started if needed, along with whether this call launched it.
+/// It runs in its own task (the CLI keeps being drained even when no search waits any more) and stores its
+/// result in memory and on disk.
+fn pending_fetch(agent: AgentKind, home: &Path, data_dir: &Path) -> Option<(PendingFetch, bool)> {
     use futures_util::FutureExt;
     with_state(|st| {
         if let Some(p) = st.pending.get(&agent) {
-            return p.clone();
+            return (p.clone(), false);
         }
         let generation = st.generation;
         let (home, disk) = (home.to_path_buf(), disk_cache_path(data_dir, agent));
@@ -229,8 +234,23 @@ fn pending_fetch(agent: AgentKind, home: &Path, data_dir: &Path) -> Option<Pendi
         });
         let shared = async move { task.await.unwrap_or_else(|e| Err(Some(e.to_string()))) }.boxed().shared();
         st.pending.insert(agent, shared.clone());
-        shared
+        (shared, true)
     })
+}
+
+/// Reads the persisted disk cache for `agent` along with whether its mtime is still within `CATALOG_TTL`.
+async fn read_disk_cache(data_dir: &Path, agent: AgentKind) -> Option<(Arc<Vec<CatalogPlugin>>, bool)> {
+    let disk = disk_cache_path(data_dir, agent);
+    tokio::task::spawn_blocking(move || {
+        let meta = std::fs::metadata(&disk).ok()?;
+        let fresh = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age < CATALOG_TTL);
+        let bytes = std::fs::read(&disk).ok()?;
+        let list = serde_json::from_slice::<Vec<CatalogPlugin>>(&bytes).ok()?;
+        (!list.is_empty()).then_some((Arc::new(list), fresh))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// What a search gets for one agent.
@@ -242,17 +262,45 @@ struct Loaded {
 }
 
 async fn load(agent: AgentKind, home: &Path, data_dir: &Path, refresh: bool) -> Loaded {
-    let cached = with_state(|st| st.lists.get(&agent).cloned()).flatten();
+    let mut cached = with_state(|st| st.lists.get(&agent).cloned()).flatten();
     if !refresh
         && let Some((at, list)) = &cached
         && at.elapsed() < CATALOG_TTL
     {
         return Loaded { list: list.clone(), warning: None, loading: false };
     }
-    let Some(fetch) = pending_fetch(agent, home, data_dir) else {
-        return Loaded { list: Arc::new(Vec::new()), warning: None, loading: false };
+
+    // Cold start (nothing in memory yet): serve the disk cache immediately (stale-while-revalidate) so the store
+    // opens in milliseconds instead of waiting for the CLIs.
+    if !refresh && cached.is_none() {
+        if let Some((disk_list, disk_fresh)) = read_disk_cache(data_dir, agent).await {
+            let stamp = if disk_fresh {
+                Instant::now()
+            } else {
+                Instant::now().checked_sub(CATALOG_TTL).unwrap_or_else(Instant::now)
+            };
+            with_state(|st| {
+                st.lists.entry(agent).or_insert_with(|| (stamp, disk_list.clone()));
+            });
+            if disk_fresh {
+                return Loaded { list: disk_list, warning: None, loading: false };
+            }
+            cached = Some((stamp, disk_list));
+        }
+    }
+
+    let Some((fetch, started_now)) = pending_fetch(agent, home, data_dir) else {
+        let list = cached.map(|(_, l)| l).unwrap_or_else(|| Arc::new(Vec::new()));
+        return Loaded { list, warning: None, loading: false };
     };
-    let (loading, warning, fresh) = match tokio::time::timeout(SEARCH_WAIT, fetch).await {
+    let wait = if !started_now || (cached.is_some() && !refresh) {
+        PENDING_PEEK_WAIT
+    } else if agent == AgentKind::Codex {
+        COLD_CODEX_WAIT
+    } else {
+        COLD_CLAUDE_WAIT
+    };
+    let (loading, warning, fresh) = match tokio::time::timeout(wait, fetch).await {
         Ok(Ok(list)) => (false, None, Some(list)),
         Ok(Err(warning)) => (false, warning, None),
         Err(_) => (true, None, None),
@@ -263,16 +311,7 @@ async fn load(agent: AgentKind, home: &Path, data_dir: &Path, refresh: bool) -> 
     if let Some((_, list)) = cached {
         return Loaded { list, warning, loading };
     }
-    // Last catalog saved on disk, so the store stays usable offline, while the CLI is broken or slow.
-    let disk = disk_cache_path(data_dir, agent);
-    let saved = tokio::task::spawn_blocking(move || {
-        std::fs::read(&disk).ok().and_then(|b| serde_json::from_slice::<Vec<CatalogPlugin>>(&b).ok())
-    })
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_default();
-    Loaded { list: Arc::new(saved), warning, loading }
+    Loaded { list: Arc::new(Vec::new()), warning, loading }
 }
 
 /// Run the CLI and parse its catalog. `Err(Some(msg))` = worth telling the user, `Err(None)` = CLI absent.
@@ -693,21 +732,29 @@ pub(crate) fn parse_codex_marketplaces(raw: &str) -> Vec<MarketplaceEntry> {
         .collect()
 }
 
-/// Marketplaces configured in Claude Code and Codex.
+/// Marketplaces configured in Claude Code and Codex (fetched in parallel).
 pub async fn list_marketplaces() -> (Vec<MarketplaceEntry>, Vec<String>) {
-    let mut out = Vec::new();
-    let mut warnings = Vec::new();
-    for agent in CATALOG_AGENTS {
-        let Some(binary) = cli_binary(agent) else { continue };
+    let results = futures_util::future::join_all(CATALOG_AGENTS.iter().map(|&agent| async move {
+        let Some(binary) = cli_binary(agent) else { return (Vec::new(), None) };
         let args: Vec<String> = ["plugin", "marketplace", "list", "--json"].iter().map(|s| s.to_string()).collect();
         match super::manage::run_cli_checked(&binary, &args, &std::env::temp_dir(), Duration::from_secs(30)).await {
-            Ok(raw) => out.extend(match agent {
-                AgentKind::ClaudeCode => parse_claude_marketplaces(&raw),
-                _ => parse_codex_marketplaces(&raw),
-            }),
-            Err(AppError::Invalid(_)) => {} // CLI not installed
-            Err(err) => warnings.push(format!("{binary}: {err}")),
+            Ok(raw) => (
+                match agent {
+                    AgentKind::ClaudeCode => parse_claude_marketplaces(&raw),
+                    _ => parse_codex_marketplaces(&raw),
+                },
+                None,
+            ),
+            Err(AppError::Invalid(_)) => (Vec::new(), None), // CLI not installed
+            Err(err) => (Vec::new(), Some(format!("{binary}: {err}"))),
         }
+    }))
+    .await;
+    let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    for (entries, warn) in results {
+        out.extend(entries);
+        warnings.extend(warn);
     }
     (out, warnings)
 }

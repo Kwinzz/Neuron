@@ -109,7 +109,20 @@ fn run_dir(cwd: Option<&Path>) -> PathBuf {
 
 /// Installed plugins of `agent`, enriched from disk. Never fails: a missing CLI yields an empty list, other problems
 /// a warning.
+///
+/// Codex's `codex plugin list --json` refreshes remote marketplaces over the network even without `--available`
+/// (often 60–120 s), so installed Codex plugins are read directly from `~/.codex/plugins/cache/` + `config.toml`.
 pub async fn list(agent: AgentKind, home: &Path, cwd: Option<&Path>) -> (Vec<PluginEntry>, Option<String>) {
+    if agent == AgentKind::Codex {
+        let home = home.to_path_buf();
+        let entries = tokio::task::spawn_blocking(move || {
+            let listed = codex_plugins_from_disk(&codex_home(&home));
+            enrich_all(AgentKind::Codex, &home, listed)
+        })
+        .await
+        .unwrap_or_else(|_| Vec::new());
+        return (entries, None);
+    }
     let (listed, warning) = listed(agent, cwd).await;
     let home = home.to_path_buf();
     let entries =
@@ -273,6 +286,96 @@ fn read_json(path: &Path) -> Option<Value> {
 
 fn codex_home(home: &Path) -> PathBuf {
     std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"))
+}
+
+/// Parses `[plugins."<id>"]` / `[plugins.<id>]` `enabled = true|false` overrides from Codex `config.toml`.
+fn codex_config_plugin_enabled(codex_dir: &Path) -> HashMap<String, bool> {
+    let mut map = HashMap::new();
+    let Ok(raw) = std::fs::read_to_string(codex_dir.join("config.toml")) else {
+        return map;
+    };
+    let mut current_id: Option<String> = None;
+    for line in raw.lines() {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(header) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let header = header.trim();
+            current_id = header
+                .strip_prefix("plugins.")
+                .map(|rest| rest.trim().trim_matches('"').trim_matches('\'').to_string())
+                .filter(|id| !id.is_empty() && !id.contains('.'));
+            continue;
+        }
+        if let Some(id) = current_id.as_ref()
+            && let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == "enabled"
+        {
+            match v.trim() {
+                "true" => {
+                    map.insert(id.clone(), true);
+                }
+                "false" => {
+                    map.insert(id.clone(), false);
+                }
+                _ => {}
+            }
+        }
+    }
+    map
+}
+
+/// Lists installed Codex plugins directly from `<codex_home>/plugins/cache/<marketplace>/<name>/<version>/`.
+/// Avoids spawning `codex plugin list --json`, which syncs remote marketplaces over the network and times out.
+pub(crate) fn codex_plugins_from_disk(codex_dir: &Path) -> Vec<ListedPlugin> {
+    let cache_root = codex_dir.join("plugins").join("cache");
+    if !cache_root.is_dir() {
+        return Vec::new();
+    }
+    let enabled_overrides = codex_config_plugin_enabled(codex_dir);
+    let visible_dirs = |dir: &Path| -> Vec<(String, PathBuf)> {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, PathBuf)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if !p.is_dir() {
+                    return None;
+                }
+                let name = e.file_name().to_str()?.to_string();
+                (!name.starts_with('.')).then_some((name, p))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+
+    let mut out = Vec::new();
+    for (mp, mp_dir) in visible_dirs(&cache_root) {
+        for (name, plugin_dir) in visible_dirs(&mp_dir) {
+            let Some((version, version_dir)) = visible_dirs(&plugin_dir).pop() else {
+                continue;
+            };
+            let id = format!("{name}@{mp}");
+            let enabled = enabled_overrides.get(&id).copied().unwrap_or(true);
+            out.push(ListedPlugin {
+                id,
+                name,
+                marketplace: Some(mp.clone()),
+                version: Some(version),
+                scope: "user".into(),
+                enabled: Some(enabled),
+                install_path: Some(version_dir),
+                display_name: None,
+                summary: None,
+                category: None,
+            });
+        }
+    }
+    out
 }
 
 /// `~/.codex/plugins/cache/<marketplace>/<name>/<version>`, or the newest version folder present.
@@ -449,7 +552,9 @@ fn enrich_all(agent: AgentKind, home: &Path, listed: Vec<ListedPlugin>) -> Vec<P
         .into_iter()
         .map(|p| {
             let install = match agent {
-                AgentKind::Codex => codex_install_path(home, &p),
+                AgentKind::Codex => {
+                    p.install_path.clone().filter(|d| d.is_dir()).or_else(|| codex_install_path(home, &p))
+                }
                 _ => p.install_path.clone().filter(|d| d.is_dir()),
             };
             let manifest = install.as_deref().and_then(plugin_manifest);
@@ -741,5 +846,41 @@ mod tests {
         assert!(build_toggle_args(AgentKind::Codex, "a@b", ExtensionScope::User, true).is_err());
         assert!(build_uninstall_args(AgentKind::ClaudeCode, "--evil", ExtensionScope::User).is_err());
         assert!(build_uninstall_args(AgentKind::ClaudeCode, "a b", ExtensionScope::User).is_err());
+    }
+
+    #[test]
+    fn scans_codex_plugins_from_disk_and_respects_config_enabled() {
+        let tmp = std::env::temp_dir().join(format!("neuron-codex-disk-{}", uuid::Uuid::new_v4().simple()));
+        let codex = tmp.join(".codex");
+        let v1 = codex.join("plugins").join("cache").join("openai-curated-remote").join("visualize").join("1.0.89");
+        let v_old = codex.join("plugins").join("cache").join("openai-curated-remote").join("visualize").join("1.0.10");
+        let disabled =
+            codex.join("plugins").join("cache").join("openai-curated-remote").join("work-pets").join("0.1.6");
+        std::fs::create_dir_all(v1.join(".codex-plugin")).unwrap();
+        std::fs::create_dir_all(&v_old).unwrap();
+        std::fs::create_dir_all(disabled.join(".codex-plugin")).unwrap();
+        std::fs::write(
+            v1.join(".codex-plugin").join("plugin.json"),
+            r#"{"name":"visualize","version":"1.0.89","description":"Charts","interface":{"displayName":"Visualize","shortDescription":"Create interactive visuals"}}"#,
+        )
+        .unwrap();
+        std::fs::write(codex.join("config.toml"), "[plugins.\"work-pets@openai-curated-remote\"]\nenabled = false\n")
+            .unwrap();
+
+        let listed = codex_plugins_from_disk(&codex);
+        assert_eq!(listed.len(), 2);
+        let vis = listed.iter().find(|p| p.name == "visualize").unwrap();
+        assert_eq!(vis.id, "visualize@openai-curated-remote");
+        assert_eq!(vis.version.as_deref(), Some("1.0.89"));
+        assert_eq!(vis.enabled, Some(true));
+        let pets = listed.iter().find(|p| p.name == "work-pets").unwrap();
+        assert_eq!(pets.enabled, Some(false));
+
+        let enriched = enrich_all(AgentKind::Codex, &tmp, listed);
+        let vis_entry = enriched.iter().find(|p| p.name == "visualize").unwrap();
+        assert_eq!(vis_entry.display_name.as_deref(), Some("Visualize"));
+        assert_eq!(vis_entry.description, "Create interactive visuals");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

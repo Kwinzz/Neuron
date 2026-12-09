@@ -243,6 +243,8 @@ const extensions = {
   storeLoadMore: "Afficher plus",
   storeEmpty: "Aucun plugin dans les catalogues de cet affichage.",
   storeEmptySearch: "Aucun plugin ne correspond à « {query} ».",
+  storeEmptySearchHint: "Ce plugin vient peut-être d'un dépôt GitHub tiers (ex. owner/repo) : ajoute sa source pour l'installer.",
+  storeAddSourceCta: "Ajouter une source",
   storeLoadFailed: "Impossible de lire les catalogues de plugins",
   storeInstalls: (v) => (Number(v.n) === 1 ? "1 installation" : `${v.n} installations`),
   storeInstalled: "Installé",

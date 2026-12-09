@@ -31,11 +31,14 @@ const MARKETPLACE_AGENTS: readonly AgentKind[] = ["claude_code", "codex"];
 
 interface MarketplacesCardProps {
   onMutated: () => void;
+  openRequest?: { seq: number; agent?: AgentKind; source?: string } | null;
 }
 
 /** Collapsible management card for Claude Code & Codex plugin marketplaces (sources). */
-export function MarketplacesCard({ onMutated }: MarketplacesCardProps) {
+export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardProps) {
   const [open, setOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [list, setList] = useState<MarketplaceList | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +76,21 @@ export function MarketplacesCard({ onMutated }: MarketplacesCardProps) {
       loadMarketplaces();
     }
   }, [open, loadMarketplaces]);
+
+  useEffect(() => {
+    if (!openRequest) return;
+    setOpen(true);
+    if (openRequest.agent === "claude_code" || openRequest.agent === "codex") {
+      setAddAgent(openRequest.agent);
+    }
+    if (openRequest.source) {
+      setNewSource(openRequest.source);
+    }
+    requestAnimationFrame(() => {
+      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      inputRef.current?.focus();
+    });
+  }, [openRequest]);
 
   useEffect(() => {
     return () => {
@@ -152,7 +170,7 @@ export function MarketplacesCard({ onMutated }: MarketplacesCardProps) {
 
   return (
     <>
-      <Card size="sm" className="min-w-0">
+      <Card ref={cardRef} size="sm" className="min-w-0">
         <Collapsible open={open} onOpenChange={setOpen}>
           <CardHeader className="py-3">
             <CollapsibleTrigger asChild>
@@ -305,6 +323,7 @@ export function MarketplacesCard({ onMutated }: MarketplacesCardProps) {
                     </Select>
 
                     <Input
+                      ref={inputRef}
                       value={newSource}
                       onChange={(e) => setNewSource(e.target.value)}
                       placeholder={t("extensions.storeSourceAddPlaceholder")}

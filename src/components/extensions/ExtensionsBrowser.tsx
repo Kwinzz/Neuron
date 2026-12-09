@@ -520,7 +520,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                   aria-hidden
                 />
                 <Input
-                  type="search"
+                  type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t("extensions.searchPlaceholder")}

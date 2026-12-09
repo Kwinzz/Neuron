@@ -243,6 +243,8 @@ const extensions: Translation<typeof fr> = {
   storeLoadMore: "Show more",
   storeEmpty: "No plugins in the catalogs for this filter.",
   storeEmptySearch: "No plugins match “{query}”.",
+  storeEmptySearchHint: "This plugin may live in a third-party GitHub repository (e.g. owner/repo): add its source to install it.",
+  storeAddSourceCta: "Add a source",
   storeLoadFailed: "Couldn't load plugin catalogs",
   storeInstalls: (v) => (Number(v.n) === 1 ? "1 install" : `${v.n} installs`),
   storeInstalled: "Installed",
