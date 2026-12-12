@@ -276,7 +276,10 @@ pub fn handle(db: &Db, server: &Server, message: &Value) -> Option<Value> {
 
 /// Whether `neuron_chats_send` is exposed to `agent` under `inter_chat` settings.
 pub(crate) fn allows_chats_send(inter_chat: &InterChatSettings, agent: &str) -> bool {
-    inter_chat.mode == InterChatMode::Send && (agent == AgentKind::ClaudeCode.as_str() || inter_chat.auto_send_cli)
+    inter_chat.mode == InterChatMode::Send
+        && (agent == AgentKind::ClaudeCode.as_str()
+            || agent == AgentKind::Antigravity.as_str()
+            || inter_chat.auto_send_cli)
 }
 
 /// Tool list; the project tool only when the server knows the project, `neuron_chats` when inter-chat is enabled,
@@ -2540,15 +2543,15 @@ mod tests {
             assert!(!tools.contains(&CHATS_SEND_TOOL.to_string()));
         }
 
-        // Send + auto_send_cli=false: Claude Code gets it, Codex & Antigravity do NOT.
-        let claude = list_for(InterChatMode::Send, false, "claude_code");
-        assert!(claude.contains(&CHATS_TOOL.to_string()));
-        assert!(claude.contains(&CHATS_SEND_TOOL.to_string()));
-        for agent in ["codex", "antigravity"] {
+        // Send + auto_send_cli=false: Claude Code & Antigravity get it (interactive approval), Codex does NOT.
+        for agent in ["claude_code", "antigravity"] {
             let tools = list_for(InterChatMode::Send, false, agent);
             assert!(tools.contains(&CHATS_TOOL.to_string()));
-            assert!(!tools.contains(&CHATS_SEND_TOOL.to_string()), "{agent} must not see send without autoSendCli");
+            assert!(tools.contains(&CHATS_SEND_TOOL.to_string()), "{agent} should see send via interactive approval");
         }
+        let codex = list_for(InterChatMode::Send, false, "codex");
+        assert!(codex.contains(&CHATS_TOOL.to_string()));
+        assert!(!codex.contains(&CHATS_SEND_TOOL.to_string()), "codex must not see send without autoSendCli");
 
         // Send + auto_send_cli=true: all three agents see neuron_chats_send.
         for agent in ["claude_code", "codex", "antigravity"] {

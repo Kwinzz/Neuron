@@ -263,7 +263,7 @@ async fn session_loop(
                         shutdown = true;
                         if let Some(pid) = pid { kill_process_tree(pid); }
                     }
-                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_)) => {}
+                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetConfig { .. }) => {}
                 },
             }
         }
@@ -324,7 +324,6 @@ mod tests {
             resume: None,
             append_system_prompt: None,
             mcp: None,
-            inter_chat_auto_send: false,
             remote_mcp: None,
             mcp_token: None,
             project_dir: None,

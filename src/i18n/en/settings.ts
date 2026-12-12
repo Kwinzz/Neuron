@@ -154,7 +154,8 @@ const settings: Translation<typeof fr> = {
   interChatDescription:
     "Control whether an agent can read your other chats, message them or start a new chat.",
   interChatModeLabel: "Access to other chats",
-  interChatModeDescription: "In “Read and send” mode, Claude Code asks for your approval on each send.",
+  interChatModeDescription:
+    "In “Read and send” mode, Claude Code and Antigravity ask for your approval on each send.",
   interChatModeOff: "Disabled",
   interChatModeRead: "Read only",
   interChatModeSend: "Read and send",
@@ -162,10 +163,10 @@ const settings: Translation<typeof fr> = {
   interChatScopeDescription: "Limit which chats an agent can list, read or message.",
   interChatScopeAll: "All chats",
   interChatScopeProject: "Agent's project only",
-  interChatAutoSendCli: "Codex and Antigravity can send without asking",
+  interChatAutoSendCli: "Codex can send without asking",
   interChatAutoSendCliDesc: "Expose the send tool to agents that cannot ask for approval in Neuron.",
   interChatAutoSendCliWarning:
-    "Warning: Codex and Antigravity won't ask for confirmation before messaging or starting another chat.",
+    "Warning: Codex won't ask for confirmation before messaging or starting another chat.",
   interChatRestartNote: "Changes apply to new or restarted chats.",
   interChatDevicesNote:
     "Agents also reach the chats of the devices this computer controls (Devices), within the access level each one granted you: read to read and wait, chat to write.",
@@ -180,6 +181,9 @@ const settings: Translation<typeof fr> = {
   memoryOutdated: "Memory needs reconnecting (Neuron's path changed)",
   agyMcpHint:
     "Antigravity doesn't accept an MCP server per session: Neuron registers it once in its configuration (agy mcp add neuron).",
+  agyLegacyGlobalHint:
+    "Neuron now injects its memory per session via ACP: you can remove the legacy global entry to avoid duplicate tools.",
+  agyRemoveLegacyMcp: "Remove legacy global config",
   memoryNotLinked: "Neuron memory not connected",
   replug: "Reconnect",
   plugMemory: "Connect memory",

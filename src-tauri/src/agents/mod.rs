@@ -49,8 +49,6 @@ pub struct SessionSpec {
     pub append_system_prompt: Option<String>,
     /// Neuron's memory MCP server, offered to the agent for this session (Phase 4).
     pub mcp: Option<crate::memory::mcp::McpLaunch>,
-    /// Pre-approve `neuron_chats_send` for CLIs without interactive approval (Antigravity) when Send + autoSendCli.
-    pub inter_chat_auto_send: bool,
     /// Neuron's cross-device workspace MCP server (when acting on another paired device).
     pub remote_mcp: Option<crate::remote::mcp::RemoteMcpLaunch>,
     /// Scoped per-session control channel token passed via `NEURON_MCP_TOKEN` to MCP servers only.
@@ -103,8 +101,13 @@ pub enum SessionCommand {
     Permission(PermissionDecision),
     /// Ask the agent to stop the current turn (keeps the session alive when supported).
     Interrupt,
-    /// Switch the permission mode of the running session (Claude Code only; others restart instead).
+    /// Switch the permission mode of the running session (Claude Code & Antigravity; others restart instead).
     SetMode(String),
+    /// Switch the model and/or reasoning effort of a running session live (Antigravity ACP).
+    SetConfig {
+        model: Option<String>,
+        effort: Option<String>,
+    },
     /// Close stdin and terminate the process.
     Shutdown,
 }
@@ -194,6 +197,8 @@ pub enum AdapterEvent {
     },
     /// The agent's permission mode changed (plan approved, `EnterPlanMode`, live switch). Neuron's id.
     ModeChanged(String),
+    /// The active model changed live in a running session (Antigravity ACP `config_option_update`).
+    ModelChanged(String),
     /// Output of a command the CLI ran itself, without the model (Claude Code `/usage`, `/context`…).
     /// `name` is without the leading slash; `text` may be empty.
     CommandOutput {
@@ -230,11 +235,6 @@ pub enum AdapterEvent {
         output: Option<String>,
         /// Number of invocations / messages sent to this sub-agent node (1 on launch, incremented on follow-up).
         message_count: Option<u32>,
-    },
-    /// Local transcript log URI reported for a running sub-agent (Antigravity `log_uri`), probed lazily for its model.
-    SubagentLogUri {
-        tool_call_id: String,
-        log_uri: String,
     },
     ToolCallResult {
         id: String,

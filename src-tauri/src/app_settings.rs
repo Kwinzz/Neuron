@@ -226,7 +226,7 @@ pub struct InterChatSettings {
     pub mode: InterChatMode,
     /// Which chats they see.
     pub scope: InterChatScope,
-    /// Codex and Antigravity can't ask for approval in Neuron: let them send without asking (phase C).
+    /// Codex can't ask for approval in Neuron: let it send without asking (phase C).
     pub auto_send_cli: bool,
 }
 

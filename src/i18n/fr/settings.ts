@@ -155,7 +155,8 @@ const settings = {
   interChatDescription:
     "Contrôle si un agent peut consulter tes autres chats, leur envoyer un message ou démarrer un nouveau chat.",
   interChatModeLabel: "Accès aux autres chats",
-  interChatModeDescription: "En mode « Lecture et envoi », Claude Code demande ton accord à chaque envoi.",
+  interChatModeDescription:
+    "En mode « Lecture et envoi », Claude Code et Antigravity demandent ton accord à chaque envoi.",
   interChatModeOff: "Désactivé",
   interChatModeRead: "Lecture seule",
   interChatModeSend: "Lecture et envoi",
@@ -163,10 +164,10 @@ const settings = {
   interChatScopeDescription: "Limite quels chats un agent peut lister, lire ou contacter.",
   interChatScopeAll: "Tous les chats",
   interChatScopeProject: "Le projet de l'agent seulement",
-  interChatAutoSendCli: "Codex et Antigravity peuvent envoyer sans demander",
+  interChatAutoSendCli: "Codex peut envoyer sans demander",
   interChatAutoSendCliDesc: "Exposer l'outil d'envoi aux agents qui n'ont pas de carte d'approbation dans Neuron.",
   interChatAutoSendCliWarning:
-    "Attention : Codex et Antigravity ne demandent pas de confirmation avant d'envoyer un message ou de démarrer un autre chat.",
+    "Attention : Codex ne demande pas de confirmation avant d'envoyer un message ou de démarrer un autre chat.",
   interChatRestartNote: "Les changements s'appliquent aux nouveaux chats ou aux chats redémarrés.",
   interChatDevicesNote:
     "Les agents atteignent aussi les chats des appareils que cet ordinateur pilote (Appareils), selon le niveau d'accès que chacun t'a accordé : lecture pour lire et attendre, chat pour écrire.",
@@ -181,6 +182,9 @@ const settings = {
   memoryOutdated: "Mémoire à rebrancher (chemin de Neuron changé)",
   agyMcpHint:
     "Antigravity n'accepte pas de serveur MCP par session : Neuron l'inscrit une fois dans sa configuration (agy mcp add neuron).",
+  agyLegacyGlobalHint:
+    "Neuron injecte désormais sa mémoire par session via ACP : tu peux retirer l'ancienne inscription globale pour éviter les outils en double.",
+  agyRemoveLegacyMcp: "Retirer l'ancienne config globale",
   memoryNotLinked: "Mémoire Neuron non branchée",
   replug: "Rebrancher",
   plugMemory: "Brancher la mémoire",

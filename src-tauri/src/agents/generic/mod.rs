@@ -321,7 +321,7 @@ async fn session_loop(
                         shutdown = true;
                         (turn.kill)();
                     }
-                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_)) => {}
+                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetConfig { .. }) => {}
                 },
             }
             if stopped || shutdown {
@@ -371,7 +371,6 @@ pub async fn test_profile(profile: GenericCliProfile, cwd: std::path::PathBuf) -
         resume: None,
         append_system_prompt: None,
         mcp: None,
-        inter_chat_auto_send: false,
         remote_mcp: None,
         mcp_token: None,
         project_dir: None,
