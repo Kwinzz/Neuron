@@ -21,7 +21,6 @@ fn spec(model: &str, effort: Option<&str>) -> SessionSpec {
         resume: None,
         append_system_prompt: None,
         mcp: None,
-        inter_chat_auto_send: false,
         claude_default_tools: Vec::new(),
         remote_mcp: None,
         mcp_token: None,
@@ -120,13 +119,21 @@ async fn claude_receives_system_context() {
 
 #[tokio::test]
 #[ignore]
-async fn codex_and_antigravity_receive_preamble() {
+async fn antigravity_receives_system_context() {
+    let mut s = spec("gemini-4-carbon-low", None);
+    s.append_system_prompt = Some(CONTEXT.into());
+    let answer = ask(&AntigravityAdapter::default(), s, QUESTION.into()).await;
+    println!("antigravity: {answer}");
+    assert!(answer.to_uppercase().contains("PAPAYE"));
+}
+
+#[tokio::test]
+#[ignore]
+async fn codex_receives_preamble() {
     let prompt = neuron_lib::context::as_preamble(CONTEXT, QUESTION);
-    let codex = ask(&CodexAdapter::default(), spec("gpt-6-luna", Some("low")), prompt.clone()).await;
+    let codex = ask(&CodexAdapter::default(), spec("gpt-6-luna", Some("low")), prompt).await;
     println!("codex: {codex}");
-    let agy = ask(&AntigravityAdapter::default(), spec("gemini-4-neon-low", None), prompt).await;
-    println!("antigravity: {agy}");
-    assert!(codex.to_uppercase().contains("PAPAYE") && agy.to_uppercase().contains("PAPAYE"));
+    assert!(codex.to_uppercase().contains("PAPAYE"));
 }
 
 /// One turn with Neuron's memory MCP server; prints tool calls; returns the text.

@@ -27,13 +27,35 @@ function renderInput(name: string, input: JsonValue): ReactNode {
   const base = baseToolName(name);
   const obj = asObject(input);
 
-  if (base === "Edit" || base === "remote_edit") {
-    const oldStr = str(obj, "old_string") ?? str(obj, "old_text");
-    const newStr = str(obj, "new_string") ?? str(obj, "new_text");
+  if (base === "Edit" || base === "remote_edit" || base === "edit_file") {
+    const rawEdits = arr(obj, "Edits");
+    if (rawEdits && rawEdits.length > 0) {
+      const pairs: Array<{ oldText: string; newText: string }> = [];
+      for (const entry of rawEdits) {
+        const editObj = asObject(entry);
+        const oldStr = str(editObj, "Target");
+        const newStr = str(editObj, "Replacement");
+        if (oldStr !== null && newStr !== null) {
+          pairs.push({ oldText: oldStr, newText: newStr });
+        }
+      }
+      if (pairs.length > 0) {
+        return (
+          <div className="flex flex-col gap-2">
+            <FileHeader path={str(obj, "Path") ?? str(obj, "file_path") ?? str(obj, "path")} />
+            {pairs.map((p, idx) => (
+              <DiffView key={idx} oldText={p.oldText} newText={p.newText} />
+            ))}
+          </div>
+        );
+      }
+    }
+    const oldStr = str(obj, "old_string") ?? str(obj, "old_text") ?? str(obj, "Target");
+    const newStr = str(obj, "new_string") ?? str(obj, "new_text") ?? str(obj, "Replacement");
     if (oldStr !== null && newStr !== null) {
       return (
         <div className="flex flex-col gap-2">
-          <FileHeader path={str(obj, "file_path") ?? str(obj, "path")} />
+          <FileHeader path={str(obj, "file_path") ?? str(obj, "path") ?? str(obj, "Path")} />
           <DiffView oldText={oldStr} newText={newStr} />
         </div>
       );
@@ -65,22 +87,22 @@ function renderInput(name: string, input: JsonValue): ReactNode {
     }
   }
 
-  if (base === "Write" || base === "remote_write") {
-    const content = str(obj, "content");
+  if (base === "Write" || base === "remote_write" || base === "write_file") {
+    const content = str(obj, "content") ?? str(obj, "Content");
     if (content !== null) {
       return (
         <div className="flex flex-col gap-2">
-          <FileHeader path={str(obj, "file_path") ?? str(obj, "path")} />
+          <FileHeader path={str(obj, "file_path") ?? str(obj, "path") ?? str(obj, "Path")} />
           <OutputBlock text={content} maxLines={40} />
         </div>
       );
     }
   }
 
-  if (base === "Bash" || base === "PowerShell" || base === "remote_run") {
-    const command = str(obj, "command");
+  if (base === "Bash" || base === "PowerShell" || base === "remote_run" || base === "run_command") {
+    const command = str(obj, "command") ?? str(obj, "CommandLine");
     if (command !== null) {
-      const description = str(obj, "description");
+      const description = str(obj, "description") ?? str(obj, "toolSummary");
       const cwd = str(obj, "cwd");
       return (
         <div className="flex flex-col gap-1.5">
@@ -95,11 +117,11 @@ function renderInput(name: string, input: JsonValue): ReactNode {
     }
   }
 
-  if (base === "Read" || base === "remote_read") {
-    const filePath = str(obj, "file_path") ?? str(obj, "path");
+  if (base === "Read" || base === "remote_read" || base === "read_file") {
+    const filePath = str(obj, "file_path") ?? str(obj, "path") ?? str(obj, "Path");
     if (filePath !== null) {
-      const offset = num(obj, "offset");
-      const limit = num(obj, "limit");
+      const offset = num(obj, "offset") ?? num(obj, "StartLine");
+      const limit = num(obj, "limit") ?? num(obj, "EndLine");
       return (
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           <span className="min-w-0 wrap-anywhere text-foreground select-text">{filePath}</span>

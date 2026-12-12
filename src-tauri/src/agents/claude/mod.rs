@@ -213,7 +213,7 @@ pub fn encode_command(command: &SessionCommand) -> Option<Value> {
             "request_id": uuid::Uuid::new_v4().to_string(),
             "request": { "subtype": "interrupt" },
         })),
-        SessionCommand::Shutdown => None,
+        SessionCommand::SetConfig { .. } | SessionCommand::Shutdown => None,
     }
 }
 
@@ -273,7 +273,6 @@ mod tests {
             resume: Some("abc".into()),
             append_system_prompt: None,
             mcp: None,
-            inter_chat_auto_send: false,
             remote_mcp: None,
             mcp_token: None,
             project_dir: None,
@@ -380,7 +379,6 @@ mod tests {
         let paths = crate::memory::MemoryPaths { db_path: PathBuf::from("a.db"), file_path: PathBuf::from("m.md") };
         s.mcp = Some(crate::memory::mcp::McpLaunch::new(PathBuf::from("neuron"), &paths, "claude_code", None, None));
         s.mcp_token = Some("sess-tok-123".into());
-        s.inter_chat_auto_send = true;
         let args = build_args(&s);
         let joined = args.join(" ");
         assert!(joined.contains("mcp__neuron__neuron_chats"));

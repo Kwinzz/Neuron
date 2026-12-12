@@ -267,10 +267,7 @@ async fn antigravity() -> ProviderCatalog {
         available,
         models,
         default_model,
-        note: Some(crate::tr!(
-            "Pas d'approbation interactive : le mode d'Antigravity s'applique.",
-            "No interactive approval: Antigravity's mode applies."
-        )),
+        note: None,
     }
 }
 

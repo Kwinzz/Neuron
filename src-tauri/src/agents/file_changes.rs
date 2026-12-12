@@ -60,7 +60,14 @@ const EDIT_TOOLS: &[&str] = &[
 const PATH_FIELDS: &[&str] = &["file_path", "path", "Path", "TargetFile", "AbsolutePath", "filePath"];
 
 fn resolve(raw: &str, cwd: Option<&Path>) -> PathBuf {
-    let p = PathBuf::from(raw.trim());
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let cleaned = if cfg!(windows) && bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+        &trimmed[1..]
+    } else {
+        trimmed
+    };
+    let p = PathBuf::from(cleaned);
     match cwd {
         Some(dir) if p.is_relative() => dir.join(p),
         _ => p,

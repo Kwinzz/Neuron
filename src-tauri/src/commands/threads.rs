@@ -636,18 +636,20 @@ pub(crate) async fn update_thread_settings_inner(
     });
     let model_or_effort_changed =
         before.as_ref().is_some_and(|b| b.model != summary.model || b.effort != summary.effort);
-    // Only permission settings changed: Claude Code switches live without restarting the session.
-    if perm_changed && !model_or_effort_changed {
-        if !state.agents.set_mode_live(
+    // Apply live without restarting when the agent supports it (Claude Code: permissions; Antigravity ACP: all).
+    if (model_or_effort_changed || perm_changed)
+        && !state.agents.set_settings_live(
             state.events.as_ref(),
             &thread_id,
             summary.agent,
+            model_or_effort_changed,
+            perm_changed,
+            summary.model.clone(),
+            summary.effort.clone(),
             &summary.permission_mode,
             summary.plan_auto_approve,
-        ) {
-            state.agents.mark_stale(&thread_id);
-        }
-    } else if model_or_effort_changed || perm_changed {
+        )
+    {
         state.agents.mark_stale(&thread_id);
     }
     if perm_changed {

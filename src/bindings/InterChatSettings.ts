@@ -15,6 +15,6 @@ mode: InterChatMode,
  */
 scope: InterChatScope, 
 /**
- * Codex and Antigravity can't ask for approval in Neuron: let them send without asking (phase C).
+ * Codex can't ask for approval in Neuron: let it send without asking (phase C).
  */
 autoSendCli: boolean, };

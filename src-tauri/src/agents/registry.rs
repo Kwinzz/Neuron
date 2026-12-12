@@ -195,83 +195,6 @@ fn cli_subagent_event(tool_call_id: String, status: SubagentStatus, source: Suba
     }
 }
 
-/// Converts a `file://` URI (e.g. Antigravity sub-agent `log_uri`) into a local path.
-fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let rest = if cfg!(windows) {
-        let stripped = rest.strip_prefix('/').unwrap_or(rest);
-        if stripped.as_bytes().get(1) == Some(&b':') { stripped } else { rest }
-    } else {
-        rest
-    };
-    // Minimal percent-decoding for common path characters (%20, etc.).
-    let mut out = Vec::with_capacity(rest.len());
-    let bytes = rest.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
-            && let Ok(val) = u8::from_str_radix(hex, 16)
-        {
-            out.push(val);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    let decoded = String::from_utf8(out).ok()?;
-    (!decoded.trim().is_empty()).then(|| PathBuf::from(decoded))
-}
-
-/// Reads the first `model` field reported in an Antigravity sub-agent `transcript.jsonl` (bounded read).
-fn read_transcript_model(path: &std::path::Path) -> Option<String> {
-    use std::io::{BufRead, BufReader, Read};
-    let file = std::fs::File::open(path).ok()?;
-    let reader = BufReader::new(file.take(256 * 1024));
-    for line in reader.lines().take(24).flatten() {
-        let Ok(val) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(m) =
-            val.get("model").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty() && !m.starts_with('<'))
-        {
-            return Some(m.to_string());
-        }
-    }
-    None
-}
-
-/// Lazily resolves an Antigravity sub-agent's model from its `log_uri` transcript without blocking the pump.
-fn spawn_transcript_model_probe(
-    db: Db,
-    events: Arc<dyn EventSink>,
-    thread_id: String,
-    node_id: String,
-    log_uri: String,
-) {
-    let Some(path) = file_uri_to_path(&log_uri) else { return };
-    tauri::async_runtime::spawn(async move {
-        for delay_ms in [0u64, 1_000, 2_500, 5_000] {
-            if delay_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-            }
-            let probe_path = path.clone();
-            let found = tokio::task::spawn_blocking(move || read_transcript_model(&probe_path)).await.ok().flatten();
-            if let Some(model) = found {
-                let (tid, nid, m) = (thread_id.clone(), node_id.clone(), model.clone());
-                let _ = db.call(move |c| crate::db::subagents::set_model(c, &tid, &nid, &m, now_ms())).await;
-                let mut ev = cli_subagent_event(node_id, SubagentStatus::Running, SubagentSource::Task);
-                if let AgentEvent::SubagentUpdate { agent, model: ev_model, .. } = &mut ev {
-                    *agent = Some("antigravity".into());
-                    *ev_model = Some(model);
-                }
-                emit(events.as_ref(), &thread_id, ev);
-                return;
-            }
-        }
-    });
-}
-
 /// Emit finished updates for any sub-agents still tracked when a turn ends or a chat stops / exits.
 fn finish_subagents(
     events: &dyn EventSink,
@@ -345,7 +268,7 @@ fn marks_agent_working(event: &AdapterEvent) -> bool {
 
 /// Tools that always require an explicit interactive response from the user and must never be auto-approved.
 fn is_interactive_permission_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "ExitPlanMode" | "AskUserQuestion")
+    matches!(tool_name, "ExitPlanMode" | "AskUserQuestion" | "ask_question")
 }
 
 /// Direct file-editing tools that Plan mode must never auto-approve silently.
@@ -356,8 +279,15 @@ fn is_plan_protected_edit_tool(tool_name: &str) -> bool {
             | "Write"
             | "NotebookEdit"
             | "MultiEdit"
+            | "edit_file"
+            | "write_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
             | "mcp__neuron_remote__remote_write"
             | "mcp__neuron_remote__remote_edit"
+            | "neuron_remote.remote_write"
+            | "neuron_remote.remote_edit"
     )
 }
 
@@ -672,8 +602,6 @@ impl AgentRegistry {
         } else {
             None
         };
-        let inter_chat_auto_send = app_settings.inter_chat.mode == crate::app_settings::InterChatMode::Send
-            && app_settings.inter_chat.auto_send_cli;
         let claude_default_tools: Vec<String> = if runtime.agent == AgentKind::ClaudeCode {
             state
                 .db
@@ -739,7 +667,6 @@ impl AgentRegistry {
                 None
             },
             mcp: mcp_launch,
-            inter_chat_auto_send,
             remote_mcp,
             mcp_token: mcp_token.clone(),
             project_dir: (runtime.workspace.is_none())
@@ -850,8 +777,7 @@ impl AgentRegistry {
         Ok(())
     }
 
-    /// Switch a running Claude Code session's permission mode (and/or `plan_auto_approve`) without restarting it.
-    /// False when there is no live session that can apply the change without a restart.
+    /// Switch a running session's permission mode (and/or `plan_auto_approve`) without restarting it.
     pub fn set_mode_live(
         &self,
         events: &dyn EventSink,
@@ -860,7 +786,30 @@ impl AgentRegistry {
         mode: &str,
         plan_auto_approve: bool,
     ) -> bool {
-        if agent != AgentKind::ClaudeCode {
+        self.set_settings_live(events, thread_id, agent, false, true, None, None, mode, plan_auto_approve)
+    }
+
+    /// Switch a running session's settings without restarting it when supported:
+    /// - Claude Code: permission mode & `plan_auto_approve` (local mode switches only; remote restarts on mode switch).
+    /// - Antigravity (ACP): model, reasoning effort, permission mode, and `plan_auto_approve` (local & cross-device).
+    /// Returns `false` when the caller should mark the session stale and restart before the next prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_settings_live(
+        &self,
+        events: &dyn EventSink,
+        thread_id: &str,
+        agent: AgentKind,
+        model_or_effort_changed: bool,
+        perm_changed: bool,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: &str,
+        plan_auto_approve: bool,
+    ) -> bool {
+        if !matches!(agent, AgentKind::ClaudeCode | AgentKind::Antigravity) {
+            return false;
+        }
+        if agent == AgentKind::ClaudeCode && model_or_effort_changed {
             return false;
         }
         let plan_auto_approve = mode == "plan" && plan_auto_approve;
@@ -869,53 +818,61 @@ impl AgentRegistry {
             let mut sessions = self.lock();
             match sessions.get_mut(thread_id) {
                 Some(s) if !s.stale => {
-                    let mode_changed = s.permission_mode != mode;
-                    // Cross-device chats compute `--allowedTools` from permission_mode at spawn: restart cleanly
-                    // when permission_mode itself changes; toggling plan_auto_approve inside Plan stays live.
-                    if mode_changed {
-                        if s.workspace.is_some() {
-                            return false;
-                        }
-                        if s.commands.send(SessionCommand::SetMode(mode.to_string())).is_err() {
-                            return false;
-                        }
-                        s.permission_mode = mode.to_string();
+                    if agent == AgentKind::Antigravity
+                        && model_or_effort_changed
+                        && s.commands.send(SessionCommand::SetConfig { model, effort }).is_err()
+                    {
+                        return false;
                     }
-                    s.plan_auto_approve = plan_auto_approve;
+                    if perm_changed {
+                        let mode_changed = s.permission_mode != mode;
+                        // Claude cross-device chats compute `--allowedTools` from permission_mode at spawn:
+                        // restart cleanly when permission_mode itself changes; toggling plan_auto_approve stays live.
+                        if mode_changed {
+                            if agent == AgentKind::ClaudeCode && s.workspace.is_some() {
+                                return false;
+                            }
+                            if s.commands.send(SessionCommand::SetMode(mode.to_string())).is_err() {
+                                return false;
+                            }
+                            s.permission_mode = mode.to_string();
+                        }
+                        s.plan_auto_approve = plan_auto_approve;
 
-                    // Auto-resolve pending non-interactive requests now covered by the updated mode.
-                    let eligible_ids: Vec<String> = s
-                        .pending
-                        .iter()
-                        .filter(|(_, (tool_name, _))| {
-                            should_auto_approve_permission(&s.permission_mode, s.plan_auto_approve, tool_name)
-                        })
-                        .map(|(req_id, _)| req_id.clone())
-                        .collect();
-                    let mut last_activity: Option<(ThreadStatus, Option<String>)> = None;
-                    for req_id in eligible_ids {
-                        if let Some((tool_name, input)) = s.pending.remove(&req_id) {
-                            let activity = tool_activity(&tool_name, &input);
-                            if s.commands
-                                .send(SessionCommand::Permission(PermissionDecision {
-                                    request_id: req_id.clone(),
-                                    allow: true,
-                                    input,
-                                    message: None,
-                                    mode: None,
-                                }))
-                                .is_ok()
-                            {
-                                last_activity = Some(activity);
-                                auto_resolved.push(req_id);
+                        // Auto-resolve pending non-interactive requests now covered by the updated mode.
+                        let eligible_ids: Vec<String> = s
+                            .pending
+                            .iter()
+                            .filter(|(_, (tool_name, _))| {
+                                should_auto_approve_permission(&s.permission_mode, s.plan_auto_approve, tool_name)
+                            })
+                            .map(|(req_id, _)| req_id.clone())
+                            .collect();
+                        let mut last_activity: Option<(ThreadStatus, Option<String>)> = None;
+                        for req_id in eligible_ids {
+                            if let Some((tool_name, input)) = s.pending.remove(&req_id) {
+                                let activity = tool_activity(&tool_name, &input);
+                                if s.commands
+                                    .send(SessionCommand::Permission(PermissionDecision {
+                                        request_id: req_id.clone(),
+                                        allow: true,
+                                        input,
+                                        message: None,
+                                        mode: None,
+                                    }))
+                                    .is_ok()
+                                {
+                                    last_activity = Some(activity);
+                                    auto_resolved.push(req_id);
+                                }
                             }
                         }
-                    }
-                    if !auto_resolved.is_empty()
-                        && s.pending.is_empty()
-                        && let Some((status, detail)) = last_activity
-                    {
-                        let _ = s.inject.send(AdapterEvent::Status { status, detail });
+                        if !auto_resolved.is_empty()
+                            && s.pending.is_empty()
+                            && let Some((status, detail)) = last_activity
+                        {
+                            let _ = s.inject.send(AdapterEvent::Status { status, detail });
+                        }
                     }
                     true
                 }
@@ -1356,6 +1313,14 @@ impl AgentRegistry {
                     let (tid, m) = (id.clone(), mode.clone());
                     persist!(move |c| threads::set_permission_mode(c, &tid, &m, plan_auto_approve));
                     emit(sink, &id, AgentEvent::PermissionModeChanged { mode, plan_auto_approve });
+                }
+                AdapterEvent::ModelChanged(m) => {
+                    model = Some(m.clone());
+                    ctx_compact_percent = db
+                        .call(move |c| crate::db::settings::auto_compact_percent_for(c, &m))
+                        .await
+                        .ok()
+                        .flatten();
                 }
                 AdapterEvent::TextDelta { item_id, channel, text } => {
                     emit(sink, &id, AgentEvent::MessageDelta { message_id: item_id, channel, text });
@@ -2119,15 +2084,6 @@ impl AgentRegistry {
                             started_at: (status == SubagentStatus::Running).then_some(ts),
                             ended_at,
                         },
-                    );
-                }
-                AdapterEvent::SubagentLogUri { tool_call_id, log_uri } => {
-                    spawn_transcript_model_probe(
-                        db.clone(),
-                        Arc::clone(&state.events),
-                        id.clone(),
-                        tool_call_id,
-                        log_uri,
                     );
                 }
                 AdapterEvent::Warning(w) => tracing::debug!(thread = %id, "{w}"),
