@@ -38,8 +38,8 @@ pub async fn cli_updates(state: State<'_, Shared>, refresh: Option<bool>) -> App
     cli_updates::status(&state, refresh.unwrap_or(false)).await
 }
 
-/// Opens a terminal running the CLI's own updater (`claude update`, `codex update`, `agy update`).
+/// Runs the CLI's own updater (`claude update`, `codex update`, `agy update`) without a window; resolves when done.
 #[tauri::command]
 pub async fn update_cli(agent: AgentKind) -> AppResult<()> {
-    access::update(agent)
+    access::update(agent).await
 }

@@ -8,6 +8,7 @@
 //! Installing and signing in are interactive (browser, prompts): Neuron opens a PowerShell window running the
 //! official command, then the frontend re-checks until the state changes. A CLI installed while Neuron runs is not
 //! in its PATH yet: [`crate::env_path::refresh_path`] re-reads it (registry on Windows, login shell on Linux).
+//! Updating is not interactive: `<bin> update` runs hidden ([`update`]) and the frontend awaits its result.
 
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -24,6 +25,7 @@ use crate::util::now_ms;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const CACHE_TTL: Duration = Duration::from_secs(120);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Agents Neuron can install and sign in to (generic CLIs are configured by hand).
 pub const MANAGED: [AgentKind; 3] = [AgentKind::ClaudeCode, AgentKind::Codex, AgentKind::Antigravity];
@@ -410,11 +412,6 @@ fn login_title(label: &str) -> String {
     crate::tr!("Neuron - connexion à {label}", "Neuron - signing in to {label}")
 }
 
-/// Window title of the update terminal.
-fn update_title(label: &str) -> String {
-    crate::tr!("Neuron - mise à jour de {label}", "Neuron - updating {label}")
-}
-
 /// Opens a terminal running the official installer.
 pub fn install(agent: AgentKind) -> AppResult<()> {
     let (title, script) = install_script(agent)?;
@@ -427,14 +424,59 @@ pub fn login(agent: AgentKind) -> AppResult<()> {
     open_terminal(&title, &script)
 }
 
-/// Opens a terminal running the agent CLI's updater (`<bin> update`).
-pub fn update(agent: AgentKind) -> AppResult<()> {
-    let (title, script) = update_script(agent)?;
-    open_terminal(&title, &script)
+/// Runs the agent CLI's own updater (`<bin> update`) in the background — no window — and waits for it.
+/// A failure carries the end of the updater's output.
+pub async fn update(agent: AgentKind) -> AppResult<()> {
+    let spec = spec(agent).ok_or_else(|| AppError::Invalid(nothing_to_update()))?;
+    let bin = binary(&spec);
+    crate::env_path::refresh_path();
+    let mut cmd = command(&bin, &["update".to_string()], &std::env::temp_dir());
+    // `command` turns agy's self-updater off for sessions; the explicit update must not inherit that.
+    cmd.env_remove("AGY_CLI_DISABLE_AUTO_UPDATE");
+    let run = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output();
+    let output = match tokio::time::timeout(UPDATE_TIMEOUT, run).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Err(crate::agents::process::spawn_error(&bin, e)),
+        Err(_) => {
+            return Err(AppError::Other(crate::tr!(
+                "« {bin} update » ne s'est pas terminé en 10 minutes",
+                "“{bin} update” did not finish within 10 minutes"
+            )));
+        }
+    };
+    let out = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if output.status.success() {
+        tracing::info!(agent = agent.as_str(), "cli updated");
+        // Models (and sign-in state) come from the CLI: forget what the old version said.
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = None;
+        }
+        crate::agents::catalog::invalidate();
+        return Ok(());
+    }
+    let code = output.status.code().map_or_else(|| "?".to_string(), |c| c.to_string());
+    let tail = output_tail(&out);
+    tracing::warn!(agent = agent.as_str(), %code, output = %tail, "cli update failed");
+    Err(AppError::Other(if tail.is_empty() {
+        crate::tr!("« {bin} update » a échoué (code {code})", "“{bin} update” failed (code {code})")
+    } else {
+        crate::tr!("« {bin} update » a échoué (code {code}) : {tail}", "“{bin} update” failed (code {code}): {tail}")
+    }))
+}
+
+/// Last meaningful lines of an updater's output (ANSI codes removed), for the error toast.
+fn output_tail(out: &str) -> String {
+    let clean = crate::agents::local_commands::strip_ansi(out);
+    let lines: Vec<&str> = clean.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" · ");
+    match tail.char_indices().nth(400) {
+        Some((i, _)) => format!("{}…", &tail[..i]),
+        None => tail,
+    }
 }
 
 #[cfg(not(windows))]
-use {bash_install_script as install_script, bash_login_script as login_script, bash_update_script as update_script};
+use {bash_install_script as install_script, bash_login_script as login_script};
 
 /// (window title, PowerShell script) of the installer.
 #[cfg(windows)]
@@ -489,29 +531,6 @@ fn login_script(agent: AgentKind) -> AppResult<(String, String)> {
         }
     };
     Ok((login_title(spec.label), script))
-}
-
-/// (window title, PowerShell script) of the CLI update.
-#[cfg(windows)]
-fn update_script(agent: AgentKind) -> AppResult<(String, String)> {
-    let spec = spec(agent).ok_or_else(|| AppError::Invalid(nothing_to_update()))?;
-    let label = spec.label;
-    let bin = binary(&spec).replace('\'', "''");
-    let script = crate::tr!(
-        "Write-Host 'Mise à jour de {label} ({bin} update)' -ForegroundColor Cyan; Write-Host ''; \
-         & '{bin}' update; \
-         if ($LASTEXITCODE -eq 0) {{ Write-Host ''; \
-         Write-Host '{label} est à jour. Retourne dans Neuron : la fenêtre se ferme toute seule.' -ForegroundColor Green; \
-         Start-Sleep -Seconds 4; exit }} \
-         else {{ Write-Host ''; Write-Host ('Échec de la mise à jour (code ' + $LASTEXITCODE + ')') -ForegroundColor Red }}",
-        "Write-Host 'Updating {label} ({bin} update)' -ForegroundColor Cyan; Write-Host ''; \
-         & '{bin}' update; \
-         if ($LASTEXITCODE -eq 0) {{ Write-Host ''; \
-         Write-Host '{label} is up to date. Go back to Neuron: this window closes by itself.' -ForegroundColor Green; \
-         Start-Sleep -Seconds 4; exit }} \
-         else {{ Write-Host ''; Write-Host ('Update failed (code ' + $LASTEXITCODE + ')') -ForegroundColor Red }}"
-    );
-    Ok((update_title(spec.label), script))
 }
 
 #[cfg(windows)]
@@ -578,23 +597,6 @@ fn bash_login_script(agent: AgentKind) -> AppResult<(String, String)> {
         }
     };
     Ok((login_title(spec.label), script))
-}
-
-/// (window title, bash script) of the CLI update (Linux; compiled everywhere so the tests check it).
-#[cfg_attr(windows, allow(dead_code))]
-fn bash_update_script(agent: AgentKind) -> AppResult<(String, String)> {
-    let spec = spec(agent).ok_or_else(|| AppError::Invalid(nothing_to_update()))?;
-    let label = spec.label;
-    let bin = binary(&spec).replace('\'', "");
-    let script = crate::tr!(
-        "printf '\\033[36m%s\\033[0m\\n\\n' 'Mise à jour de {label} ({bin} update)'; \
-         '{bin}' update && {{ printf '\\n\\033[32m%s\\033[0m\\n' '{label} est à jour. Retourne dans Neuron : la fenêtre se ferme toute seule.'; sleep 4; exit 0; }}; \
-         printf '\\n\\033[31m%s\\033[0m\\n' 'Échec de la mise à jour.'; read -r -p 'Entrée pour fermer… ' _",
-        "printf '\\033[36m%s\\033[0m\\n\\n' 'Updating {label} ({bin} update)'; \
-         '{bin}' update && {{ printf '\\n\\033[32m%s\\033[0m\\n' '{label} is up to date. Go back to Neuron: this window closes by itself.'; sleep 4; exit 0; }}; \
-         printf '\\n\\033[31m%s\\033[0m\\n' 'Update failed.'; read -r -p 'Press Enter to close… ' _"
-    );
-    Ok((update_title(spec.label), script))
 }
 
 /// Terminals tried in order (after `$TERMINAL`), with the arguments that precede the command to run.
@@ -682,19 +684,15 @@ mod tests {
             crate::i18n::set(crate::i18n::Language::En);
         }
         for agent in MANAGED {
-            for (kind, (title, script)) in [
-                ("install", install_script(agent).unwrap()),
-                ("login", login_script(agent).unwrap()),
-                ("update", update_script(agent).unwrap()),
-            ] {
+            for (kind, (title, script)) in
+                [("install", install_script(agent).unwrap()), ("login", login_script(agent).unwrap())]
+            {
                 let full = format!("$Host.UI.RawUI.WindowTitle = '{title}'; {script}");
                 std::fs::write(format!("{dir}/{}-{kind}.ps1", agent.as_str()), full).unwrap();
             }
-            for (kind, (_, script)) in [
-                ("install", bash_install_script(agent).unwrap()),
-                ("login", bash_login_script(agent).unwrap()),
-                ("update", bash_update_script(agent).unwrap()),
-            ] {
+            for (kind, (_, script)) in
+                [("install", bash_install_script(agent).unwrap()), ("login", bash_login_script(agent).unwrap())]
+            {
                 std::fs::write(format!("{dir}/{}-{kind}.sh", agent.as_str()), script).unwrap();
             }
         }

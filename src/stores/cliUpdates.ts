@@ -1,6 +1,6 @@
 /**
  * Update status of the managed agent CLIs (Claude Code, Codex, Antigravity): cached latest versions,
- * manual check, and launching the CLI's own updater in a terminal with polling until the installed version changes.
+ * manual check, and running the CLI's own updater in the background (no terminal window).
  */
 import { create } from "zustand";
 import type { AgentKind } from "@/bindings/AgentKind";
@@ -12,9 +12,6 @@ import { useAccess } from "@/stores/access";
 import { useModels } from "@/stores/models";
 import { toast } from "@/stores/toast";
 
-const POLL_MS = 5000;
-const POLL_LIMIT_MS = 2 * 60_000;
-
 interface CliUpdatesState {
   byAgent: Partial<Record<AgentKind, CliUpdateInfo>>;
   checking: boolean;
@@ -23,14 +20,6 @@ interface CliUpdatesState {
   check: () => Promise<void>;
   setInfo: (info: CliUpdateInfo) => void;
   update: (agent: AgentKind) => Promise<void>;
-}
-
-const polls = new Map<AgentKind, { timer: ReturnType<typeof setInterval>; until: number }>();
-
-function stopPolling(agent: AgentKind) {
-  const poll = polls.get(agent);
-  if (poll) clearInterval(poll.timer);
-  polls.delete(agent);
 }
 
 function mergeList(
@@ -88,52 +77,38 @@ export const useCliUpdateStore = create<CliUpdatesState>((set, get) => ({
     }),
 
   update: async (agent) => {
-    if (!isTauri()) return;
+    if (!isTauri() || get().updating[agent]) return;
+    const label = get().byAgent[agent]?.label ?? agent;
     const before = get().byAgent[agent]?.installed ?? null;
+    set((s) => ({ updating: { ...s.updating, [agent]: true } }));
     try {
+      // Runs `<cli> update` hidden on the backend and resolves once it has finished.
       await ipc.updateCli(agent);
+      const list = await ipc.cliUpdates(false).catch(() => null);
+      if (list) set((s) => ({ byAgent: mergeList(s.byAgent, list) }));
+      const version = list?.find((item) => item.agent === agent)?.installed ?? null;
+      toast({
+        tone: "ok",
+        title:
+          version && version !== before
+            ? t("settings.cliUpdated", { agent: label, version })
+            : t("settings.cliAlreadyUpToDate", { agent: label }),
+      });
+      void useAccess.getState().check(agent);
+      void useModels.getState().load(true);
     } catch (err: unknown) {
       toast({
         tone: "danger",
-        title: t("settings.cliUpdateFailed"),
+        title: t("settings.cliUpdateFailed", { agent: label }),
         description: ipcErrorMessage(err),
       });
-      return;
-    }
-
-    const clearUpdating = () => {
-      stopPolling(agent);
+    } finally {
       set((s) => {
         if (!s.updating[agent]) return s;
         const updating = { ...s.updating };
         delete updating[agent];
         return { updating };
       });
-    };
-
-    stopPolling(agent);
-    set((s) => ({ updating: { ...s.updating, [agent]: true } }));
-    const until = Date.now() + POLL_LIMIT_MS;
-    const timer = setInterval(() => {
-      void (async () => {
-        if (Date.now() > until) {
-          clearUpdating();
-          return;
-        }
-        const list = await ipc.cliUpdates(false).catch(() => null);
-        if (!list) return;
-        set((s) => ({ byAgent: mergeList(s.byAgent, list) }));
-        const fresh = list.find((item) => item.agent === agent);
-        if (!fresh?.installed || fresh.installed === before || !get().updating[agent]) return;
-        clearUpdating();
-        toast({
-          tone: "ok",
-          title: t("settings.cliUpdated", { agent: fresh.label, version: fresh.installed }),
-        });
-        void useAccess.getState().check(agent);
-        void useModels.getState().load(true);
-      })();
-    }, POLL_MS);
-    polls.set(agent, { timer, until });
+    }
   },
 }));
