@@ -49,17 +49,21 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device }: Exte
   const snapshot = entry?.snapshot ?? null;
   if (!snapshot) return null;
 
-  const activeMcps = snapshot.mcps.filter((m) => m.overriddenBy === null && m.enabled !== false);
-  const activePlugins = snapshot.plugins.filter((p) => p.enabled !== false && p.scope !== "builtin");
+  const mcps = snapshot.mcps ?? [];
+  const plugins = snapshot.plugins ?? [];
+  const skills = snapshot.skills ?? [];
+
+  const activeMcps = mcps.filter((m) => m.overriddenBy === null && m.enabled !== false);
+  const activePlugins = plugins.filter((p) => p.enabled !== false && p.scope !== "builtin");
   // Skills shipped by an installed plugin are summed up by their plugin's line.
-  const pluginKeys = new Set(snapshot.plugins.map((p) => pluginSkillKey(p.agent, p.name)));
-  const customSkills = snapshot.skills.filter(
+  const pluginKeys = new Set(plugins.map((p) => pluginSkillKey(p.agent, p.name)));
+  const customSkills = skills.filter(
     (s) =>
       s.overriddenBy === null &&
       s.scope !== "builtin" &&
       !(s.scope === "plugin" && s.pluginName !== null && pluginKeys.has(pluginSkillKey(s.agent, s.pluginName))),
   );
-  const builtinCount = snapshot.skills.filter((s) => s.overriddenBy === null && s.scope === "builtin").length;
+  const builtinCount = skills.filter((s) => s.overriddenBy === null && s.scope === "builtin").length;
 
   const totalCount = activePlugins.length + activeMcps.length + customSkills.length;
   if (totalCount === 0 && builtinCount === 0) return null;

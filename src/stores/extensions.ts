@@ -39,6 +39,18 @@ interface ExtensionsState {
 
 const inflight = new Map<string, Promise<AgentExtensionsSnapshot | null>>();
 
+/** Older paired hosts (pre-0.2.27) omit `plugins`; keep every list an array so views never throw. */
+function normalizeSnapshot(raw: Partial<AgentExtensionsSnapshot>): AgentExtensionsSnapshot {
+  return {
+    cwd: raw.cwd ?? null,
+    mcps: Array.isArray(raw.mcps) ? raw.mcps : [],
+    plugins: Array.isArray(raw.plugins) ? raw.plugins : [],
+    skills: Array.isArray(raw.skills) ? raw.skills : [],
+    locations: Array.isArray(raw.locations) ? raw.locations : [],
+    warnings: Array.isArray(raw.warnings) ? raw.warnings : [],
+  };
+}
+
 export const useExtensions = create<ExtensionsState>((set, get) => ({
   entries: {},
 
@@ -65,7 +77,8 @@ export const useExtensions = create<ExtensionsState>((set, get) => ({
 
     const promise = ipc
       .listAgentExtensions(query)
-      .then((snapshot) => {
+      .then((raw) => {
+        const snapshot = normalizeSnapshot(raw);
         set((s) => ({
           entries: {
             ...s.entries,
