@@ -5,6 +5,7 @@
 //! - Permissions are delegated to Neuron with `--permission-prompts host --permission-prompt-tool stdio`.
 
 pub mod parser;
+pub mod quota;
 
 use serde_json::{Value, json};
 
@@ -61,7 +62,7 @@ pub struct ClaudeCodeAdapter {
 
 impl Default for ClaudeCodeAdapter {
     fn default() -> Self {
-        Self { binary: std::env::var("NEURON_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()) }
+        Self { binary: quota::binary() }
     }
 }
 

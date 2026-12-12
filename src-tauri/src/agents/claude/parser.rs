@@ -468,6 +468,10 @@ impl ClaudeParser {
         let parent = s(v, "parent_tool_use_id");
         let synthetic = s(message, "model").as_deref() == Some("<synthetic>") && parent.is_none() && !streamed;
         let mut out = if synthetic { Vec::new() } else { self.flush_synthetic() };
+        let usage_windows = super::quota::windows_from_usage_report(v);
+        if !usage_windows.is_empty() {
+            out.push(AdapterEvent::RateLimits(usage_windows));
+        }
         // Track the main agent's context size from its latest request (skip sub-agent and synthetic messages).
         if parent.is_none() && !synthetic {
             if let Some(m) = s(message, "model").filter(|m| !m.starts_with('<')) {
@@ -987,25 +991,29 @@ impl ClaudeParser {
     }
 
     fn on_rate_limit(&mut self, v: &Value) -> Vec<AdapterEvent> {
-        let Some(windows) = v.get("rate_limit_info").and_then(|i| i.get("unifiedWindows")).and_then(Value::as_object)
-        else {
-            return Vec::new();
-        };
-        let list: Vec<RateLimitWindow> = windows
-            .iter()
-            .filter_map(|(name, w)| {
-                let (window, group) = claude_window(name);
-                Some(RateLimitWindow {
-                    window,
-                    utilization: w.get("utilization").and_then(Value::as_f64)?,
-                    resets_at: w.get("resetsAt").and_then(Value::as_i64).map(|secs| secs * 1000),
-                    group,
-                    models: Vec::new(),
-                })
-            })
-            .collect();
+        let list = parse_rate_limit_event(v);
         if list.is_empty() { Vec::new() } else { vec![AdapterEvent::RateLimits(list)] }
     }
+}
+
+pub(crate) fn parse_rate_limit_event(v: &Value) -> Vec<RateLimitWindow> {
+    let Some(windows) = v.get("rate_limit_info").and_then(|i| i.get("unifiedWindows")).and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    windows
+        .iter()
+        .filter_map(|(name, w)| {
+            let (window, group) = claude_window(name);
+            Some(RateLimitWindow {
+                window,
+                utilization: w.get("utilization").and_then(Value::as_f64)?,
+                resets_at: w.get("resetsAt").and_then(Value::as_i64).map(|secs| secs * 1000),
+                group,
+                models: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// `five_hour` / `seven_day` as they are; a model-specific limit (`seven_day_opus`, `seven_day_sonnet`) is the
@@ -1220,6 +1228,12 @@ mod tests {
         let events = run(LOCAL_COMMAND);
         assert!(events.iter().any(|e| matches!(e,
             AdapterEvent::CommandOutput { name, text, .. } if name == "usage" && text.contains("Current session"))));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AdapterEvent::RateLimits(w)
+                if w.iter().any(|x| x.window == "five_hour" && (x.utilization - 0.02).abs() < 1e-9)
+                    && w.iter().any(|x| x.window == "seven_day" && (x.utilization - 0.25).abs() < 1e-9)
+        )));
         assert!(
             !events.iter().any(|e| matches!(e, AdapterEvent::TextDelta { .. } | AdapterEvent::BlockCompleted { .. }))
         );

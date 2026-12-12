@@ -74,11 +74,12 @@ pub(crate) async fn refresh_quotas_inner(state: &Shared) -> AppResult<()> {
         state.db.clone(),
         Arc::clone(&state.events),
     ));
+    tauri::async_runtime::spawn(crate::agents::claude::quota::refresh(state.db.clone(), Arc::clone(&state.events)));
     Ok(())
 }
 
-/// Home screen shown: ask for fresh subscription windows (Antigravity `/quota`, Codex / Claude logs). Both are
-/// throttled; the dashboard reloads on `quotas://changed` / `usage://changed`.
+/// Home screen shown: ask for fresh subscription windows (Antigravity `/quota`, Claude Code `/usage`, Codex logs).
+/// All are throttled; the dashboard reloads on `quotas://changed` / `usage://changed`.
 #[tauri::command]
 pub async fn refresh_quotas(state: State<'_, Shared>) -> AppResult<()> {
     refresh_quotas_inner(&state).await

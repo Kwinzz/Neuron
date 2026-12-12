@@ -1960,6 +1960,9 @@ impl AgentRegistry {
                 }
                 AdapterEvent::RateLimits(windows) => {
                     let agent = rt.agent;
+                    if agent == AgentKind::ClaudeCode {
+                        crate::agents::claude::quota::mark_fresh();
+                    }
                     persist!(move |c| crate::db::providers::store_live_windows(c, agent, &windows, now_ms()));
                     // The bars move during the turn, not only at its end.
                     events::emit(sink, crate::agents::antigravity::quota::QUOTAS_CHANGED_EVENT, &());

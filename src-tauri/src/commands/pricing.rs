@@ -30,15 +30,17 @@ async fn backfill(state: &AppState) {
     }
 }
 
-/// Startup: cached prices immediately, a download when the cache is older than a day (never blocks the UI).
-/// Antigravity quotas: shortly after startup, then every 5 min (`agy --print /quota`, no token used), so usage
-/// from outside Neuron (terminal, IDE) shows up too.
-pub fn spawn_agy_quota_refresh(state: &Shared) {
+/// Subscription quotas (Antigravity `/quota` and Claude Code `/usage`, 0 tokens): shortly after startup, then every
+/// 5 min, so usage from outside Neuron (web, terminal, IDE, another device) and window resets show up too.
+pub fn spawn_quota_refresh(state: &Shared) {
     let state = Arc::clone(state);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         loop {
-            crate::agents::antigravity::quota::refresh(state.db.clone(), Arc::clone(&state.events)).await;
+            tokio::join!(
+                crate::agents::antigravity::quota::refresh(state.db.clone(), Arc::clone(&state.events)),
+                crate::agents::claude::quota::refresh(state.db.clone(), Arc::clone(&state.events)),
+            );
             tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
         }
     });
