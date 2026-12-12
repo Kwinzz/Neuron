@@ -792,6 +792,7 @@ impl AgentRegistry {
     /// Switch a running session's settings without restarting it when supported:
     /// - Claude Code: permission mode & `plan_auto_approve` (local mode switches only; remote restarts on mode switch).
     /// - Antigravity (ACP): model, reasoning effort, permission mode, and `plan_auto_approve` (local & cross-device).
+    ///
     /// Returns `false` when the caller should mark the session stale and restart before the next prompt.
     #[allow(clippy::too_many_arguments)]
     pub fn set_settings_live(
@@ -1316,11 +1317,8 @@ impl AgentRegistry {
                 }
                 AdapterEvent::ModelChanged(m) => {
                     model = Some(m.clone());
-                    ctx_compact_percent = db
-                        .call(move |c| crate::db::settings::auto_compact_percent_for(c, &m))
-                        .await
-                        .ok()
-                        .flatten();
+                    ctx_compact_percent =
+                        db.call(move |c| crate::db::settings::auto_compact_percent_for(c, &m)).await.ok().flatten();
                 }
                 AdapterEvent::TextDelta { item_id, channel, text } => {
                     emit(sink, &id, AgentEvent::MessageDelta { message_id: item_id, channel, text });

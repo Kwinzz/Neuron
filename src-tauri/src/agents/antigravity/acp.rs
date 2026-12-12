@@ -14,7 +14,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::mpsc;
 
-use crate::agents::antigravity::parser::{AcpParser, concrete_model_from_config_options, format_rpc_error, normalize_mcp_tool};
+use crate::agents::antigravity::parser::{
+    AcpParser, concrete_model_from_config_options, format_rpc_error, normalize_mcp_tool,
+};
 use crate::agents::antigravity::{
     MIN_ACP_VERSION, acp_args, acp_mode, auto_permission_decision, build_mcp_servers, build_prompt_blocks,
     build_system_prompt, check_acp_version, split_model_effort,
@@ -35,11 +37,7 @@ struct PendingPermission {
 enum Phase {
     Initializing { init_req_id: u64 },
     CreatingSession { sess_req_id: u64 },
-    Ready {
-        session_id: String,
-        default_model: Option<String>,
-        default_thought: Option<String>,
-    },
+    Ready { session_id: String, default_model: Option<String>, default_thought: Option<String> },
 }
 
 struct ActivePrompt {
@@ -113,10 +111,7 @@ fn pick_option_id(options: &[Value], allow: bool) -> String {
         return id.to_string();
     }
     let fallback = if allow { options.first() } else { options.last() };
-    fallback
-        .and_then(|o| o.get("optionId").and_then(Value::as_str))
-        .unwrap_or(fallback_id)
-        .to_string()
+    fallback.and_then(|o| o.get("optionId").and_then(Value::as_str)).unwrap_or(fallback_id).to_string()
 }
 
 fn permission_reply(rpc_id: Value, options: &[Value], allow: bool) -> Value {
@@ -529,8 +524,9 @@ async fn run_loop(
                                 parser.set_current_model(Some(model.clone()));
                                 let _ = ev_tx.send(AdapterEvent::ModelChanged(model));
                             }
-                        } else if active_prompt.as_ref().is_some_and(|p| p.req_id == resp_id) {
-                            let started = active_prompt.take().unwrap().started_at;
+                        } else if let Some(started) =
+                            active_prompt.take_if(|p| p.req_id == resp_id).map(|p| p.started_at)
+                        {
                             let duration_ms = i64::try_from(started.elapsed().as_millis()).ok();
                             // Clear any stale unanswered permissions when the turn finishes.
                             pending_perms.clear();

@@ -61,9 +61,9 @@ pub fn acp_args(spec: &SessionSpec) -> Vec<String> {
 
 /// Verifies that the connected `agy acp` server meets [`MIN_ACP_VERSION`].
 pub fn check_acp_version(version: Option<&str>) -> Result<(), String> {
-    let min = crate::release::parse_version(MIN_ACP_VERSION).expect("valid MIN_ACP_VERSION");
+    let min = crate::release::parse_version(MIN_ACP_VERSION);
     match version.and_then(crate::release::parse_version) {
-        Some(v) if v >= min => Ok(()),
+        Some(v) if min.is_none_or(|min| v >= min) => Ok(()),
         Some(_) => {
             let found = version.unwrap_or("?");
             Err(crate::tr!(
@@ -172,11 +172,8 @@ pub fn build_system_prompt(spec: &SessionSpec) -> Option<String> {
 
 /// Encodes a [`UserTurn`] into ACP `session/prompt` content blocks (text first, inline base64 images after).
 pub fn build_prompt_blocks(turn: &UserTurn) -> Vec<Value> {
-    let inline: Vec<(&crate::attachments::Attachment, String)> = turn
-        .attachments
-        .iter()
-        .filter_map(|a| crate::attachments::inline_base64(a).map(|data| (a, data)))
-        .collect();
+    let inline: Vec<(&crate::attachments::Attachment, String)> =
+        turn.attachments.iter().filter_map(|a| crate::attachments::inline_base64(a).map(|data| (a, data))).collect();
     let text = turn.text_with_note(|a| inline.iter().any(|(i, _)| i.id == a.id));
     let mut blocks = vec![json!({ "type": "text", "text": text })];
     for (att, data) in inline {
@@ -326,11 +323,8 @@ mod tests {
         let mut spec = sample_spec();
         assert_eq!(acp_args(&spec), ["acp", "--stdio"]);
 
-        spec.remote_mcp = Some(crate::remote::mcp::RemoteMcpLaunch::new(
-            PathBuf::from("/bin/neuron"),
-            Path::new("/data"),
-            "t-1",
-        ));
+        spec.remote_mcp =
+            Some(crate::remote::mcp::RemoteMcpLaunch::new(PathBuf::from("/bin/neuron"), Path::new("/data"), "t-1"));
         assert_eq!(acp_args(&spec), ["acp", "--stdio", "--cli_dir_name", REMOTE_CLI_DIR_NAME]);
 
         assert_eq!(acp_mode("manual", false), ("default", false));

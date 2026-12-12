@@ -104,10 +104,7 @@ pub enum SessionCommand {
     /// Switch the permission mode of the running session (Claude Code & Antigravity; others restart instead).
     SetMode(String),
     /// Switch the model and/or reasoning effort of a running session live (Antigravity ACP).
-    SetConfig {
-        model: Option<String>,
-        effort: Option<String>,
-    },
+    SetConfig { model: Option<String>, effort: Option<String> },
     /// Close stdin and terminate the process.
     Shutdown,
 }

@@ -62,7 +62,12 @@ const PATH_FIELDS: &[&str] = &["file_path", "path", "Path", "TargetFile", "Absol
 fn resolve(raw: &str, cwd: Option<&Path>) -> PathBuf {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();
-    let cleaned = if cfg!(windows) && bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+    let cleaned = if cfg!(windows)
+        && bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
         &trimmed[1..]
     } else {
         trimmed

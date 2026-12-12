@@ -87,9 +87,7 @@ pub fn normalize_mcp_tool(raw_name: &str, raw_input: &Value) -> (String, Value) 
         let args = raw_input.get("Arguments").cloned().unwrap_or(Value::Null);
         return match (server, tool) {
             (Some(srv), Some(t)) => {
-                let norm_srv = if srv == "neuron_remote"
-                    || srv.strip_prefix("neuron_remote_").is_some_and(is_hex_8)
-                {
+                let norm_srv = if srv == "neuron_remote" || srv.strip_prefix("neuron_remote_").is_some_and(is_hex_8) {
                     "neuron_remote"
                 } else if srv == "neuron" || srv.strip_prefix("neuron_").is_some_and(is_hex_8) {
                     "neuron"
@@ -179,11 +177,7 @@ fn extract_tool_output(update: &Value, is_error: bool) -> String {
         }
     }
 
-    if is_error {
-        crate::tr!("L'outil a échoué.", "Tool failed.")
-    } else {
-        String::new()
-    }
+    if is_error { crate::tr!("L'outil a échoué.", "Tool failed.") } else { String::new() }
 }
 
 fn subagent_event(id: String, status: SubagentStatus) -> AdapterEvent {
@@ -260,10 +254,7 @@ impl AcpParser {
             return;
         };
         let message_id = update.get("messageId").and_then(Value::as_str).map(str::to_string);
-        let same_block = self
-            .open_block
-            .as_ref()
-            .is_some_and(|b| b.channel == channel && b.message_id == message_id);
+        let same_block = self.open_block.as_ref().is_some_and(|b| b.channel == channel && b.message_id == message_id);
 
         if !same_block {
             self.flush_open_block(out);
@@ -353,7 +344,8 @@ impl AcpParser {
                         .or_else(|| type_name.clone());
                     let model = resolve_subagent_model(s_(&input, "Model").as_deref(), self.current_model.as_deref());
                     let prompt = s_(&input, "Prompt");
-                    self.subagents.push(ActiveSubagent { id: tool_id.to_string(), role: role.or_else(|| label.clone()) });
+                    self.subagents
+                        .push(ActiveSubagent { id: tool_id.to_string(), role: role.or_else(|| label.clone()) });
                     self.message_counts.insert(tool_id.to_string(), 1);
                     let mut event = subagent_event(tool_id.to_string(), SubagentStatus::Running);
                     if let AdapterEvent::Subagent {
@@ -390,10 +382,7 @@ impl AcpParser {
                     // a single sub-agent is active (or its role matches Recipient).
                     let target = s_(&input, "Recipient").or_else(|| s_(&input, "recipient"));
                     let matched_id = if let Some(t) = target.as_deref() {
-                        self.subagents
-                            .iter()
-                            .find(|sub| sub.role.as_deref() == Some(t))
-                            .map(|sub| sub.id.clone())
+                        self.subagents.iter().find(|sub| sub.role.as_deref() == Some(t)).map(|sub| sub.id.clone())
                     } else {
                         None
                     }
@@ -452,11 +441,9 @@ impl AcpParser {
             } else if name == "manage_subagents" && !is_error {
                 let action = input.get("Action").and_then(Value::as_str);
                 let kill_all = action == Some("kill_all");
-                let kill_count = input
-                    .get("ConversationIds")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                if kill_all || (action == Some("kill") && !self.subagents.is_empty() && kill_count >= self.subagents.len())
+                let kill_count = input.get("ConversationIds").and_then(Value::as_array).map_or(0, Vec::len);
+                if kill_all
+                    || (action == Some("kill") && !self.subagents.is_empty() && kill_count >= self.subagents.len())
                 {
                     out.extend(self.end_subagents(SubagentStatus::Completed));
                 }
@@ -499,7 +486,10 @@ impl AcpParser {
         let pending_questions: Vec<String> = self
             .started_tools
             .iter()
-            .filter(|id| !self.finished_tools.contains(*id) && self.tool_names.get(*id).map(String::as_str) == Some("ask_question"))
+            .filter(|id| {
+                !self.finished_tools.contains(*id)
+                    && self.tool_names.get(*id).map(String::as_str) == Some("ask_question")
+            })
             .cloned()
             .collect();
         for qid in pending_questions {
@@ -535,11 +525,7 @@ impl AcpParser {
 /// Formats a JSON-RPC `error` object into a readable message (preserving "session not found" hints for `-32002`).
 pub fn format_rpc_error(err: &Value) -> String {
     let code = err.get("code").and_then(Value::as_i64);
-    let msg = err
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let msg = err.get("message").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let detail = err
         .pointer("/data/details")
         .or_else(|| err.get("data"))
@@ -653,10 +639,12 @@ mod tests {
             e,
             AdapterEvent::BlockCompleted { channel: DeltaChannel::Text, text, .. } if text == "Done."
         )));
-        assert!(all.iter().any(|e| matches!(
-            e,
-            AdapterEvent::ContextUsage { used_tokens: 13_778, window_tokens: Some(1_048_576) }
-        )));
+        assert!(
+            all.iter().any(|e| matches!(
+                e,
+                AdapterEvent::ContextUsage { used_tokens: 13_778, window_tokens: Some(1_048_576) }
+            ))
+        );
         // `output` is 335 (NOT 335 + 330) because ACP `outputTokens` already includes `thoughtTokens`.
         assert!(all.iter().any(|e| matches!(
             e,
@@ -678,9 +666,15 @@ mod tests {
             "status": "completed",
             "rawInput": {"steps": [{"title": "Check note", "status": "done"}, {"title": "Report", "status": "in_progress"}]}
         }));
-        assert!(evs.iter().any(|e| matches!(e, AdapterEvent::ToolCallStart { id, name, .. } if id == "call_1" && name == "update_steps")));
-        assert!(evs.iter().any(|e| matches!(e, AdapterEvent::TaskPlan(TaskPlanOp::ReplaceList(list)) if list.len() == 2)));
-        assert!(evs.iter().any(|e| matches!(e, AdapterEvent::ToolCallResult { id, is_error: false, .. } if id == "call_1")));
+        assert!(evs.iter().any(
+            |e| matches!(e, AdapterEvent::ToolCallStart { id, name, .. } if id == "call_1" && name == "update_steps")
+        ));
+        assert!(
+            evs.iter().any(|e| matches!(e, AdapterEvent::TaskPlan(TaskPlanOp::ReplaceList(list)) if list.len() == 2))
+        );
+        assert!(
+            evs.iter().any(|e| matches!(e, AdapterEvent::ToolCallResult { id, is_error: false, .. } if id == "call_1"))
+        );
 
         // Sub-agent launched with inherited model, then killed via `manage_subagents`
         let sub_start = p.on_update(&json!({
@@ -758,7 +752,10 @@ mod tests {
             {"id": "model", "currentValue": "gemini-4-carbon"},
             {"id": "thought_level", "currentValue": "low", "options": [{"value": "low"}, {"value": "medium"}]}
         ]);
-        assert_eq!(concrete_model_from_config_options(opts.as_array().unwrap()).as_deref(), Some("gemini-4-carbon-low"));
+        assert_eq!(
+            concrete_model_from_config_options(opts.as_array().unwrap()).as_deref(),
+            Some("gemini-4-carbon-low")
+        );
 
         let orch = json!([
             {"id": "model", "currentValue": "gemini-pro-orchestrator-neon"},
