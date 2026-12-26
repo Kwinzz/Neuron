@@ -117,7 +117,7 @@ export const UserMessage = memo(function UserMessage({
         </div>
       )}
       {item.text && (
-        <div className="mt-1 -mb-2 flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-data-[copied=true]:opacity-100">
+        <div className="mt-1 -mb-2 flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-data-[copied=true]:opacity-100 [@media(hover:none)]:opacity-70">
           {isLastUser && (
             <Tooltip>
               <TooltipTrigger asChild>

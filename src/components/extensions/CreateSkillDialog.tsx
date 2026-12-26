@@ -187,6 +187,7 @@ export function CreateSkillDialog({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={target === opt.id}
                     onClick={() => setTarget(opt.id)}
                     className={cn(
                       "flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",

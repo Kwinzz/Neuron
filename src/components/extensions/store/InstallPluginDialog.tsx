@@ -131,7 +131,7 @@ export function InstallPluginDialog({
       }}
     >
       <DialogContent
-        className="sm:max-w-md"
+        className="max-h-[90vh] overflow-y-auto sm:max-w-md"
         showCloseButton={!installing}
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(e) => {

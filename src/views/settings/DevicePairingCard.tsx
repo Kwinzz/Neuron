@@ -325,7 +325,7 @@ export function DevicePairingCard() {
                     </Button>
                   </div>
 
-                  <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+                  <div className="grid min-w-0 gap-4 @lg/settings:grid-cols-2">
                     {/* Left column: Phone / QR code */}
                     {inviteQrSvg !== null && (
                       <div className="flex min-w-0 flex-col items-center gap-2 rounded-md border bg-background/60 p-3 text-center">
@@ -347,7 +347,7 @@ export function DevicePairingCard() {
 
                     {/* Right column: Another PC / 6-digit code + invite link */}
                     <div
-                      className={`flex min-w-0 flex-col justify-between gap-3 rounded-md border bg-background/60 p-3 ${inviteQrSvg === null ? "sm:col-span-2" : ""}`}
+                      className={`flex min-w-0 flex-col justify-between gap-3 rounded-md border bg-background/60 p-3 ${inviteQrSvg === null ? "@lg/settings:col-span-2" : ""}`}
                     >
                       <span className="text-center text-xs font-medium text-foreground">
                         {t("settings.devicesPairDesktopCol")}

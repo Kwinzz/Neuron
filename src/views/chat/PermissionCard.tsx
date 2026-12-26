@@ -182,13 +182,15 @@ export const PermissionCard = memo(function PermissionCard({
           <X />
           {t("chat.deny")}
         </Button>
-        <div className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Kbd>{t("chat.kbdEnter")}</Kbd>
-          <span>{t("chat.allowHint")}</span>
-          <span>·</span>
-          <Kbd>{t("chat.kbdEscape")}</Kbd>
-          <span>{t("chat.denyHint")}</span>
-        </div>
+        {!IS_PHONE_APP && (
+          <div className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Kbd>{t("chat.kbdEnter")}</Kbd>
+            <span>{t("chat.allowHint")}</span>
+            <span>·</span>
+            <Kbd>{t("chat.kbdEscape")}</Kbd>
+            <span>{t("chat.denyHint")}</span>
+          </div>
+        )}
       </div>
     </Alert>
   );

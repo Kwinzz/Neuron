@@ -24,6 +24,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { t } from "@/i18n";
 import { agentMeta } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
+import { IS_LINUX } from "@/lib/platform";
 import { toast } from "@/stores/toast";
 import { CountPill } from "../CountPill";
 
@@ -90,7 +91,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
       setNewSource(openRequest.source);
     }
     requestAnimationFrame(() => {
-      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      cardRef.current?.scrollIntoView({ behavior: IS_LINUX ? "auto" : "smooth", block: "nearest" });
       inputRef.current?.focus();
     });
   }, [openRequest]);
@@ -184,7 +185,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <CardTitle className="flex items-center gap-2 text-sm">
                     <ChevronRight
-                      className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90"
+                      className="size-4 shrink-0 origin-center text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90"
                       aria-hidden
                     />
                     <span>{t("extensions.storeSourcesTitle")}</span>
@@ -304,7 +305,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
                   {/* Add a marketplace form */}
                   <form
                     onSubmit={(e) => void handleAddSource(e)}
-                    className="flex min-w-0 flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center"
+                    className="flex min-w-0 flex-col gap-2 border-t pt-3 @lg/extensions:flex-row @lg/extensions:items-center"
                   >
                     <Select
                       value={addAgent}
@@ -313,7 +314,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
                       }}
                       disabled={adding}
                     >
-                      <SelectTrigger className="w-full text-xs sm:w-36" aria-label={t("extensions.storeAgentLabel")}>
+                      <SelectTrigger className="w-full text-xs @lg/extensions:w-36" aria-label={t("extensions.storeAgentLabel")}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

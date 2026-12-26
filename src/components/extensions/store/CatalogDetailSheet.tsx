@@ -101,7 +101,7 @@ export function CatalogDetailSheet({ plugin, onOpenChange, onInstall }: CatalogD
               </div>
             </SheetHeader>
 
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
               {/* Full description */}
               <p
                 className={
@@ -232,7 +232,11 @@ export function CatalogDetailSheet({ plugin, onOpenChange, onInstall }: CatalogD
 
 function DetailChip({ label, hint }: { label: string; hint: string | null }) {
   const badge = (
-    <Badge variant="secondary" className="text-[11px]">
+    <Badge
+      variant="secondary"
+      tabIndex={hint ? 0 : undefined}
+      className={hint ? "text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50" : "text-[11px]"}
+    >
       {label}
     </Badge>
   );

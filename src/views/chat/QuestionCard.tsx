@@ -121,10 +121,13 @@ export const QuestionCard = memo(function QuestionCard({ item, threadId }: { ite
       .getState()
       .respondPermission(threadId, item.id, allow, null, map)
       .then((done) => {
-        if (done && !IS_PHONE_APP) {
-          requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus());
+        if (done) {
+          if (!IS_PHONE_APP) {
+            requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus());
+          }
+        } else {
+          setSubmitting(false);
         }
-        setSubmitting(false);
       });
   };
 

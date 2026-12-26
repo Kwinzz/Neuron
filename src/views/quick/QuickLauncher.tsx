@@ -72,6 +72,13 @@ export function QuickLauncher() {
   useEffect(() => {
     if (providers.length === 0) return;
     setChoiceState((cur) => {
+      const currentProvider = providers.find((p) => p.agent === cur.agent);
+      if (currentProvider && !currentProvider.available) {
+        const firstAvailable = providers.find((p) => p.available && QUICK_AGENTS.includes(p.agent));
+        if (firstAvailable) {
+          return { agent: firstAvailable.agent, model: null, effort: null };
+        }
+      }
       const nextEffort = sanitizeEffort(providers, cur.agent, cur.model, cur.effort);
       if (nextEffort === cur.effort) return cur;
       const next = { ...cur, effort: nextEffort };
@@ -330,8 +337,13 @@ export function QuickLauncher() {
           </p>
         )}
 
-        <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto border-t p-1.5" aria-label={t("quick.destination")}>
-          <li data-index={0}>
+        <ul
+          ref={listRef}
+          role="listbox"
+          className="min-h-0 flex-1 overflow-y-auto border-t p-1.5"
+          aria-label={t("quick.destination")}
+        >
+          <li role="none" data-index={0}>
             <Row active={safeSelected === 0} onSelect={() => state === "idle" && setSelected(0)}>
               <span className="flex size-5 shrink-0 items-center justify-center">
                 <Plus className="size-4" />
@@ -365,6 +377,7 @@ export function QuickLauncher() {
                 <ModelPicker
                   agent={agent}
                   model={choice.model}
+                  agents={QUICK_AGENTS}
                   open={pickerOpen}
                   onOpenChange={(open) => {
                     setPickerOpen(open);
@@ -402,24 +415,24 @@ export function QuickLauncher() {
             </Row>
           </li>
           {chats.length > 0 ? (
-            <li className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground" aria-hidden>
+            <li role="presentation" className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground" aria-hidden>
               {project ? t("quick.projectChats", { project: project.name }) : t("quick.recentChats")}
             </li>
           ) : (
             project && (
-              <li className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground" aria-hidden>
+              <li role="presentation" className="px-2.5 pt-2 pb-1 text-xs text-muted-foreground" aria-hidden>
                 {t("quick.noChatsInProject", { project: project.name })}
               </li>
             )
           )}
           {chats.map((chat, i) => (
-            <li key={chat.id} data-index={i + 1}>
+            <li key={chat.id} role="none" data-index={i + 1}>
               <Row active={safeSelected === i + 1} onSelect={() => state === "idle" && setSelected(i + 1)}>
                 <span className="flex h-5 min-w-5 shrink-0 items-center justify-center">
                   <ChatLogo agent={chat.agent} group={chat.group} size={16} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{chat.title || t("common.untitledChat")}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
+                <span className="max-w-48 shrink-0 truncate text-xs text-muted-foreground">
                   {[project ? null : chat.projectName, formatRelative(chat.updatedAt)].filter(Boolean).join(" · ")}
                 </span>
               </Row>

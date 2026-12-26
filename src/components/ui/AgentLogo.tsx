@@ -41,5 +41,5 @@ const AGENT_VENDOR: Record<AgentKind, Vendor> = {
 /** Logo of the CLI agent running a chat. */
 export function AgentLogo({ agent, size = 16, className }: { agent: AgentKind; size?: number; className?: string }) {
   if (agent === "generic") return <SquareTerminal size={size} className={className} aria-hidden />;
-  return <VendorLogo vendor={AGENT_VENDOR[agent]} size={size} className={className} />;
+  return <VendorLogo vendor={AGENT_VENDOR[agent] ?? "other"} size={size} className={className} />;
 }

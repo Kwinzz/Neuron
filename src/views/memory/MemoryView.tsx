@@ -6,6 +6,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { IS_LINUX } from "@/lib/platform";
 import { useMemory } from "@/stores/memory";
 import { CATEGORY_ORDER } from "./categories";
 import { MemoryCategoryCard } from "./MemoryCategoryCard";
@@ -133,7 +134,7 @@ export function MemoryView() {
   const handleFocusComposer = useCallback(() => {
     const el = composerRef.current;
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.scrollIntoView({ behavior: IS_LINUX ? "auto" : "smooth", block: "center" });
     el.focus();
   }, []);
 
@@ -143,7 +144,7 @@ export function MemoryView() {
     window.requestAnimationFrame(() => {
       document
         .getElementById(`memory-cat-${category}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        ?.scrollIntoView({ behavior: IS_LINUX ? "auto" : "smooth", block: "start" });
     });
   }, []);
 

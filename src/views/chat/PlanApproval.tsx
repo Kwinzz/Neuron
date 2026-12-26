@@ -56,8 +56,9 @@ export const PlanApproval = memo(function PlanApproval({ item, threadId }: { ite
           if (!IS_PHONE_APP) {
             requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus());
           }
+        } else {
+          setSubmitting(false);
         }
-        setSubmitting(false);
       });
   };
 

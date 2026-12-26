@@ -123,12 +123,12 @@ export const DockCard = memo(function DockCard({ id }: { id: string }) {
             )}
             {t("shell.subagentCount", { n: runningSubagents })}
             <ChevronDown
-              className={cn("size-3 transition-transform duration-150", expanded && "rotate-180")}
+              className={cn("size-3 origin-center transition-transform duration-150", expanded && "rotate-180")}
               aria-hidden
             />
           </button>
         )}
-        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           <Button
             type="button"
             variant="ghost"

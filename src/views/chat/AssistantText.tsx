@@ -70,7 +70,7 @@ export const AssistantText = memo(function AssistantText({
       {!writing && <AgentImages threadId={threadId} text={visible} />}
       {/* In the gap below the message (see ACTIONS_ROOM in Timeline): it takes no height of its own. */}
       {!writing && (
-        <div className="absolute top-full left-0 -mt-2 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-data-[copied=true]:opacity-100">
+        <div className="absolute top-full left-0 -mt-2 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-data-[copied=true]:opacity-100 [@media(hover:none)]:opacity-70">
           <CopyMessageButton text={copyable} />
         </div>
       )}

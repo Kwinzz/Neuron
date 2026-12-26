@@ -222,6 +222,7 @@ export function AddMcpDialog({
                   <button
                     key={a}
                     type="button"
+                    aria-pressed={agent === a}
                     onClick={() => handleAgentChange(a)}
                     className={cn(
                       "flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
@@ -453,8 +454,9 @@ function KeyValueList({
                 <button
                   type="button"
                   onClick={() => onUpdate(row.id, { revealed: !row.revealed })}
+                  aria-pressed={row.revealed}
                   aria-label={row.revealed ? t("extensions.addMcpHideSecret") : t("extensions.addMcpShowSecret")}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                 >
                   {row.revealed ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
                 </button>

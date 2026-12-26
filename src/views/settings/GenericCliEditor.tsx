@@ -174,7 +174,7 @@ export function GenericCliEditor({
         </DropdownMenu>
       </div>
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-3 @lg/settings:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="cli-name">{t("settings.cliName")}</Label>
           <Input
