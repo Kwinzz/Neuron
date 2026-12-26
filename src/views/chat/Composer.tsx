@@ -127,6 +127,8 @@ interface ComposerProps {
   above?: ReactNode;
   /** Draft group chat: who can be mentioned (an existing group is read from the live store). */
   participants?: readonly MentionOption[];
+  /** Allow sending with an empty text box (e.g. 24/7 draft whose goal field is already filled). */
+  allowEmptySubmit?: boolean;
 }
 
 const NO_PARTICIPANTS: readonly MentionOption[] = [];
@@ -173,6 +175,7 @@ export const Composer = memo(function Composer({
   stopConfirm = false,
   above,
   participants,
+  allowEmptySubmit = false,
 }: ComposerProps) {
   const draftId = draftKey(threadId, projectId);
   const [value, setValue] = useState(() => useDrafts.getState().drafts[draftId]?.text ?? "");
@@ -587,7 +590,8 @@ export const Composer = memo(function Composer({
     }
   };
 
-  const canSend = (value.trim().length > 0 || attachments.length > 0) && importing === 0 && !submitting;
+  const canSend =
+    (allowEmptySubmit || value.trim().length > 0 || attachments.length > 0) && importing === 0 && !submitting;
 
   /** `/new`, `/plan`: the message left to send, or null when there is none. */
   const runAppCommand = async (id: string, text: string, files: Attachment[]): Promise<string | null> => {

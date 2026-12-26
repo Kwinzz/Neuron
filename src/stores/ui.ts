@@ -16,7 +16,7 @@ export type ExtensionsTab = "plugins" | "skills" | "mcp" | "store";
 export type View =
   | { kind: "home" }
   /** `device`: paired computer preselected for a chat outside any project (phone app). */
-  | { kind: "draft"; projectId: string | null; agent?: AgentKind; device?: string }
+  | { kind: "draft"; projectId: string | null; agent?: AgentKind; device?: string; nonstop?: boolean }
   | { kind: "thread"; id: string }
   | { kind: "project"; id: string; tab?: ProjectTab }
   | { kind: "memory" }
@@ -87,6 +87,8 @@ interface UiState {
   /** Open an empty chat (inside `projectId` and/or with `agent` when given, on `device` outside a project). No dialog:
    *  the chat is created on send. */
   startChat: (projectId?: string | null, agent?: AgentKind, device?: string) => void;
+  /** Open an empty chat pre-configured for 24/7 autonomous mode (1 to 4 AIs). */
+  startNonstop: (projectId?: string | null, device?: string) => void;
   /** Open a project page. */
   openProject: (id: string, tab?: ProjectTab) => void;
   /** Open an existing chat (null = back to Accueil). */
@@ -123,6 +125,8 @@ export const useUi = create<UiState>((set, get) => ({
   toggleDock: () => get().setDockOpen(!get().dockOpen),
   startChat: (projectId = null, agent, device) =>
     get().navigate({ kind: "draft", projectId, ...(agent ? { agent } : {}), ...(device ? { device } : {}) }),
+  startNonstop: (projectId = null, device) =>
+    get().navigate({ kind: "draft", projectId, nonstop: true, ...(device ? { device } : {}) }),
   openProject: (id, tab) => get().navigate(tab ? { kind: "project", id, tab } : { kind: "project", id }),
   focusThread: (id) => get().navigate(id ? { kind: "thread", id } : { kind: "home" }),
   selectProject: (selectedProjectId) => set({ selectedProjectId }),

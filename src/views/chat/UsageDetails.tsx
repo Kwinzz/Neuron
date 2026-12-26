@@ -12,10 +12,11 @@ interface UsageDetailsProps {
   tokens: number;
   costUsd: number;
   subscriptions: readonly Subscription[];
+  quotaLimit?: number | null;
 }
 
 /** Content of the header's consumption popover: this chat's tokens and cost, then the subscription quotas. */
-export function UsageDetails({ agent, tokens, costUsd, subscriptions }: UsageDetailsProps) {
+export function UsageDetails({ agent, tokens, costUsd, subscriptions, quotaLimit }: UsageDetailsProps) {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <section className="flex flex-col gap-1.5">
@@ -34,7 +35,7 @@ export function UsageDetails({ agent, tokens, costUsd, subscriptions }: UsageDet
       {subscriptions.map((quota) => (
         <Fragment key={quota.key}>
           <Separator />
-          <SubscriptionQuota quota={quota} />
+          <SubscriptionQuota quota={quota} quotaLimit={quotaLimit} />
         </Fragment>
       ))}
     </div>

@@ -25,10 +25,11 @@ export function quotaShortLabel(window: string): string {
 /** Shown in this order: the 5 h and weekly windows (30 days when the plan only has that one). */
 const ORDER = ["five_hour", "seven_day", "thirty_day"];
 
-/** Fill color of a quota bar. */
-export function quotaTone(utilization: number): string {
-  if (utilization >= 0.9) return "bg-destructive";
-  if (utilization >= 0.7) return "bg-warn";
+/** Fill color of a quota bar (adapts to the 24/7 quota limit when set). */
+export function quotaTone(utilization: number, limitRatio?: number | null): string {
+  const cap = limitRatio && limitRatio > 0 ? Math.min(1, limitRatio) : 0.9;
+  if (utilization >= cap) return "bg-destructive";
+  if (utilization >= Math.max(0.5, cap - 0.15)) return "bg-warn";
   return "bg-ok";
 }
 

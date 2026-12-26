@@ -121,7 +121,7 @@ export const DockCard = memo(function DockCard({ id }: { id: string }) {
             ) : (
               <GitFork className="size-3" aria-hidden />
             )}
-            {t("shell.subagentCount", { n: runningSubagents })}
+            {t("shell.subagentCount", { n: runningSubagents > 0 ? runningSubagents : subList.length })}
             <ChevronDown
               className={cn("size-3 origin-center transition-transform duration-150", expanded && "rotate-180")}
               aria-hidden

@@ -89,6 +89,8 @@ const project = {
   chatWord: (v) => (Number(v.n) <= 1 ? "chat" : "chats"),
   activeCount: (v) => (Number(v.n) === 1 ? `${v.n} actif` : `${v.n} actifs`),
   refresh: "Actualiser",
+  nonstopButton: "Mode 24h/24",
+  nonstopHint: "Lancer 1 à 4 IA en autonomie continue sur ce projet",
   // ProjectView
   notFound: "Projet introuvable",
   backHome: "Retour à l'accueil",

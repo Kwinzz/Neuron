@@ -170,10 +170,11 @@ export function AppShell() {
                         {view.kind === "home" && <MissionControl />}
                         {view.kind === "draft" && (
                           <DraftChat
-                            key={`draft-${view.projectId ?? view.device ?? ""}`}
+                            key={`draft-${view.projectId ?? view.device ?? ""}-${view.nonstop ? "247" : "std"}`}
                             projectId={view.projectId}
                             agent={view.agent}
                             device={view.device}
+                            initialNonstop={view.nonstop}
                           />
                         )}
                         {view.kind === "thread" && <ChatView key={view.id} threadId={view.id} />}

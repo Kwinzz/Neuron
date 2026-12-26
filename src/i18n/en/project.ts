@@ -90,6 +90,8 @@ const project: Translation<typeof fr> = {
   chatWord: (v) => (Number(v.n) === 1 ? "chat" : "chats"),
   activeCount: (v) => `${v.n} active`,
   refresh: "Refresh",
+  nonstopButton: "24/7 mode",
+  nonstopHint: "Launch 1 to 4 AIs working continuously on this project",
   // ProjectView
   notFound: "Project not found",
   backHome: "Back to Home",

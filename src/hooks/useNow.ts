@@ -17,8 +17,17 @@ interface Clock {
 }
 
 const clocks = new Map<number, Clock>();
+const NOOP_UNSUB = () => {};
+const IDLE_CLOCK: Clock = {
+  now: 0,
+  listeners: new Set(),
+  timer: null,
+  subscribe: () => NOOP_UNSUB,
+  getSnapshot: () => 0,
+};
 
 function getClock(periodMs: number): Clock {
+  if (periodMs <= 0) return IDLE_CLOCK;
   const existing = clocks.get(periodMs);
   if (existing) return existing;
 

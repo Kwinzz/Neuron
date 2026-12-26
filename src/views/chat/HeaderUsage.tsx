@@ -24,6 +24,8 @@ interface HeaderUsageProps {
   costUsd: number;
   /** Paired computer the chat runs on (null: this device). */
   device: string | null;
+  /** Optional 24/7 quota limit (percentage or ratio) marked on each subscription bar. */
+  quotaLimit?: number | null;
   /** Icon-only trigger for narrow phone headers (full details still open in the popover). */
   compact?: boolean;
 }
@@ -32,7 +34,7 @@ interface HeaderUsageProps {
  * One compact button for the chat's consumption: its cost (plus the most used quota when it runs high); tokens,
  * cost and the subscription quotas in a popover.
  */
-export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, tokens, costUsd, device, compact }: HeaderUsageProps) {
+export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, tokens, costUsd, device, quotaLimit, compact }: HeaderUsageProps) {
   const [open, setOpen] = useState(false);
   const own = useMemo(() => [{ agent, model }], [agent, model]);
   const all = useSubscriptions(members ?? own, device);
@@ -82,7 +84,7 @@ export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, to
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
         {open && (
-          <UsageDetails agent={agent} tokens={tokens} costUsd={costUsd} subscriptions={subscriptions} />
+          <UsageDetails agent={agent} tokens={tokens} costUsd={costUsd} subscriptions={subscriptions} quotaLimit={quotaLimit} />
         )}
       </PopoverContent>
     </Popover>

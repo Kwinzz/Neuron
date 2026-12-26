@@ -14,6 +14,7 @@ import {
   FolderKanban,
   FolderMinus,
   FolderOpen,
+  Infinity as Loop,
   Layers,
   MessageSquare,
   Monitor,
@@ -24,6 +25,7 @@ import {
   PinOff,
   Square,
   Trash2,
+  UserPlus,
 } from "lucide-react";
 import type { WorkspaceTarget } from "@/bindings/WorkspaceTarget";
 import { ChatLogo } from "@/components/ui/ChatLogo";
@@ -55,9 +57,11 @@ import {
 } from "@/components/ui/tooltip";
 import { agentMeta } from "@/lib/agents";
 import { RENAME_CHAT_EVENT, moveChatToProject, renameChat, setChatArchived, setChatPinned } from "@/lib/chatActions";
-import { runningAgents } from "@/lib/group";
+import { GROUP_AGENTS, modelName, runningAgents } from "@/lib/group";
 import { deviceOfProject, deviceOfThread } from "@/lib/deviceRouting";
 import { HeaderUsage } from "./HeaderUsage";
+import { AddMembersDialog } from "./group/AddMembersDialog";
+import { StartNonstopDialog } from "./group/StartNonstopDialog";
 import { openFolder } from "@/lib/openFolder";
 import { describeStatus, statusMeta, TONE_TEXT } from "@/lib/status";
 import { useChat } from "@/stores/chat";
@@ -109,6 +113,8 @@ export const ThreadHeader = memo(function ThreadHeader({
   const navProjects = useNav((s) => s.projects);
   const [editing, setEditing] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [nonstopOpen, setNonstopOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   /** Set once the current edit session is committed or cancelled (blur after Enter/Esc must be a no-op). */
@@ -121,6 +127,8 @@ export const ThreadHeader = memo(function ThreadHeader({
   useEffect(() => {
     setEditing(false);
     setContextOpen(false);
+    setAddMemberOpen(false);
+    setNonstopOpen(false);
   }, [threadId]);
 
   useEffect(() => {
@@ -141,6 +149,20 @@ export const ThreadHeader = memo(function ThreadHeader({
       inputRef.current.select();
     }
   }, [editing]);
+
+  const device = deviceOfThread(threadId);
+  const canNonstopHost = useDevices((s) => device === null || s.capabilities[device]?.groupNonstop === true);
+  const providers = useDeviceProviders(device);
+  const canConvertToGroup = Boolean(
+    canNonstopHost && live && !live.group && live.workspace === null && GROUP_AGENTS.includes(live.agent),
+  );
+  const existingSingle = useMemo(
+    () =>
+      canConvertToGroup && live
+        ? [{ agent: live.agent, model: live.model, handle: modelName(providers, live.agent, live.model) }]
+        : [],
+    [canConvertToGroup, live, providers],
+  );
 
   if (!live) {
     if (IS_PHONE_APP) {
@@ -182,7 +204,6 @@ export const ThreadHeader = memo(function ThreadHeader({
   const displayTitle = live.title;
   const currentStatus = statusMeta(live.status);
   const currentAgent = agentMeta(live.agent);
-  const device = deviceOfThread(threadId);
   const group = live.group;
   const working = runningAgents(group);
   const statusText =
@@ -262,6 +283,24 @@ export const ThreadHeader = memo(function ThreadHeader({
             currentProjectId={live.projectId}
             device={device ?? deviceOfProject(live.projectId)}
           />
+        )}
+        {canConvertToGroup && (
+          <>
+            <DropdownMenuItem
+              disabled={currentStatus.active}
+              onSelect={() => setAddMemberOpen(true)}
+            >
+              <UserPlus />
+              {t("chat.groupAddAgent")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={currentStatus.active}
+              onSelect={() => setNonstopOpen(true)}
+            >
+              <Loop />
+              {t("chat.nonstopEnable")}
+            </DropdownMenuItem>
+          </>
         )}
         {IS_PHONE_APP && live.hasContext && (
           <DropdownMenuItem onSelect={() => setContextOpen(true)}>
@@ -376,7 +415,7 @@ export const ThreadHeader = memo(function ThreadHeader({
                   )}
                 </Button>
               )}
-              <HeaderUsage agent={live.agent} model={live.model} members={group?.members} tokens={live.tokens} costUsd={live.costUsd} device={device} compact />
+              <HeaderUsage agent={live.agent} model={live.model} members={group?.members} tokens={live.tokens} costUsd={live.costUsd} device={device} quotaLimit={group?.nonstop?.quotaLimit ?? null} compact />
               {!group && (
                 <ExtensionsIndicator
                   threadId={threadId}
@@ -393,6 +432,24 @@ export const ThreadHeader = memo(function ThreadHeader({
 
         {live.hasContext && (
           <ThreadContextSheet threadId={threadId} open={contextOpen} onOpenChange={setContextOpen} />
+        )}
+        {canConvertToGroup && (
+          <>
+            <AddMembersDialog
+              open={addMemberOpen}
+              onOpenChange={setAddMemberOpen}
+              threadId={threadId}
+              device={device}
+              existing={existingSingle}
+              convertingSingle
+            />
+            <StartNonstopDialog
+              open={nonstopOpen}
+              onOpenChange={setNonstopOpen}
+              threadId={threadId}
+              convertingSingle
+            />
+          </>
         )}
       </>
     );
@@ -505,7 +562,7 @@ export const ThreadHeader = memo(function ThreadHeader({
               <span className="truncate">{t("chat.backgroundTaskCount", { n: live.backgroundTasks })}</span>
             </Badge>
           )}
-          <HeaderUsage agent={live.agent} model={live.model} members={group?.members} tokens={live.tokens} costUsd={live.costUsd} device={device} />
+          <HeaderUsage agent={live.agent} model={live.model} members={group?.members} tokens={live.tokens} costUsd={live.costUsd} device={device} quotaLimit={group?.nonstop?.quotaLimit ?? null} />
           {!group && (
             <ExtensionsIndicator
               threadId={threadId}
@@ -513,6 +570,28 @@ export const ThreadHeader = memo(function ThreadHeader({
               projectId={linkedProjectId}
               device={device}
             />
+          )}
+          {canConvertToGroup && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={currentStatus.active}
+                    className="text-muted-foreground"
+                    aria-label={t("chat.groupAddAgent")}
+                    onClick={() => setAddMemberOpen(true)}
+                  >
+                    <UserPlus />
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {currentStatus.active ? t("chat.groupAddBusyHint") : t("chat.groupAddAgent")}
+              </TooltipContent>
+            </Tooltip>
           )}
           {currentStatus.active && (
             <Button
@@ -528,6 +607,24 @@ export const ThreadHeader = memo(function ThreadHeader({
           {actionsMenu}
         </div>
       </div>
+      {canConvertToGroup && (
+        <>
+          <AddMembersDialog
+            open={addMemberOpen}
+            onOpenChange={setAddMemberOpen}
+            threadId={threadId}
+            device={device}
+            existing={existingSingle}
+            convertingSingle
+          />
+          <StartNonstopDialog
+            open={nonstopOpen}
+            onOpenChange={setNonstopOpen}
+            threadId={threadId}
+            convertingSingle
+          />
+        </>
+      )}
     </header>
   );
 });

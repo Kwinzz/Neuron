@@ -105,9 +105,9 @@ export function SiteHeader() {
             <span className="flex-1 text-left">{t("shell.searchPlaceholder")}</span>
             <Kbd className="pointer-events-none">{MOD_LABEL} K</Kbd>
           </Button>
-          <Button size="sm" className="active:scale-[0.97]" onClick={() => useUi.getState().startChat(null)} title={t("shell.navNewChatTooltip", { combo: `${MOD_LABEL}+N` })}>
-            <Plus />
-            {t("shell.navNewChat")}
+          <Button size="sm" className="active:scale-[0.97]" onClick={() => useUi.getState().startChat(null)} aria-label={t("shell.navNewChat")} title={t("shell.navNewChatTooltip", { combo: `${MOD_LABEL}+N` })}>
+            <Plus aria-hidden />
+            <span className="hidden sm:inline">{t("shell.navNewChat")}</span>
           </Button>
           <DockToggle />
           <Separator orientation="vertical" className="mx-1 self-center data-[orientation=vertical]:h-4" />

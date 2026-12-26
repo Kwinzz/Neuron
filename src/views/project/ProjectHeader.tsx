@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
-import { FolderOpen, GitBranch, MessageSquare, Pencil, Plus, RefreshCw } from "lucide-react";
+import { FolderOpen, GitBranch, Infinity as Loop, MessageSquare, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { ProjectOverview } from "@/bindings/ProjectOverview";
 import type { ProjectSummary } from "@/bindings/ProjectSummary";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import { t } from "@/i18n";
 import { deviceOfProject } from "@/lib/deviceRouting";
 import { openFolder } from "@/lib/openFolder";
 import { renameProject } from "@/lib/projectActions";
+import { useDevices } from "@/stores/devices";
 import { useUi } from "@/stores/ui";
 
 interface ProjectHeaderProps {
@@ -40,6 +41,7 @@ export function ProjectHeader({
   const name = project?.name ?? fallbackName;
   const path = project?.path;
   const device = deviceOfProject(projectId);
+  const canNonstop = useDevices((s) => !device || s.capabilities[device]?.groupNonstop === true);
   const git = overview?.git ?? null;
   const changedCount = git?.changed.length ?? 0;
 
@@ -232,6 +234,19 @@ export function ProjectHeader({
             <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden />
             <span className="hidden @3xl/project-header:inline">{t("project.refresh")}</span>
           </Button>
+          {canNonstop && (
+            <Button
+              variant="outline"
+              size="sm"
+              title={t("project.nonstopHint")}
+              aria-label={t("project.nonstopButton")}
+              onClick={() => useUi.getState().startNonstop(projectId)}
+              className="border-live/40 text-foreground hover:bg-live/10"
+            >
+              <Loop className="text-live" aria-hidden />
+              <span>{t("project.nonstopButton")}</span>
+            </Button>
+          )}
           <Button
             size="sm"
             title={t("shell.navNewChat")}

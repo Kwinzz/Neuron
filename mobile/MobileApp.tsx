@@ -363,10 +363,11 @@ export function MobileApp() {
                   )}
                   {view.kind === "draft" && (
                     <DraftChat
-                      key={`draft-${view.projectId ?? view.device ?? ""}`}
+                      key={`draft-${view.projectId ?? view.device ?? ""}-${view.nonstop ? "247" : "std"}`}
                       projectId={view.projectId}
                       agent={view.agent}
                       device={view.device}
+                      initialNonstop={view.nonstop}
                     />
                   )}
                   {!inChat && picking && <NewChatScreen onPicked={() => setPicking(false)} />}
