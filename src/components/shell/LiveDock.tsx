@@ -12,6 +12,7 @@ import { t } from "@/i18n";
 import { statusMeta } from "@/lib/status";
 import { selectDockIds, useLive } from "@/stores/live";
 import { useLayout } from "@/stores/layout";
+import { useNav } from "@/stores/nav";
 import { useUi } from "@/stores/ui";
 import { DockCard } from "./dock/DockCard";
 import { DockResizer } from "./DockResizer";
@@ -163,7 +164,16 @@ function DockInner() {
 
 function ProjectFilterNote() {
   const projectId = useUi((s) => s.selectedProjectId);
-  const name = useLive((s) => Object.values(s.threads).find((t) => t.projectId === projectId)?.projectName);
+  const navName = useNav((s) => (projectId ? s.projects.find((p) => p.id === projectId)?.name : undefined));
+  const threadName = useLive((s) => {
+    if (!projectId) return undefined;
+    for (const thread of Object.values(s.threads)) {
+      if (thread.projectId === projectId && thread.projectName) return thread.projectName;
+      if (thread.workspace?.projectId === projectId && thread.workspace.projectName) return thread.workspace.projectName;
+    }
+    return undefined;
+  });
+  const name = navName ?? threadName;
   return (
     <div className="mx-2 mt-2 flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-xs text-muted-foreground animate-in fade-in-0 slide-in-from-top-1 duration-150">
       <span className="min-w-0 flex-1 truncate">

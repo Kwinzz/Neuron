@@ -70,7 +70,8 @@ export const CommandOutput = memo(function CommandOutput({ item }: { item: Comma
         <span className="font-mono text-foreground">/{item.name}</span>
         <span>· {t(side ? "chat.sideAnswer" : "chat.commandResult")}</span>
         <ChevronDown
-          className={cn("ml-auto size-3.5 shrink-0 opacity-60 transition-transform duration-150", !open && "-rotate-90")}
+          aria-hidden
+          className={cn("ml-auto size-3.5 shrink-0 origin-center opacity-60 transition-transform duration-150", !open && "-rotate-90")}
         />
       </button>
       {open && (

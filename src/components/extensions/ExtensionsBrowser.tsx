@@ -594,24 +594,24 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <TabsList>
-                  <TabsTrigger value="plugins" className="gap-1.5">
+                <TabsList className="flex-wrap gap-0.5 group-data-horizontal/tabs:h-auto">
+                  <TabsTrigger value="plugins" className="h-7 flex-none gap-1.5">
                     <Package className="size-3.5" aria-hidden />
                     <span>{t("extensions.tabPlugins")}</span>
                     <CountPill value={installedPlugins.length} />
                   </TabsTrigger>
-                  <TabsTrigger value="skills" className="gap-1.5">
+                  <TabsTrigger value="skills" className="h-7 flex-none gap-1.5">
                     <BookOpen className="size-3.5" aria-hidden />
                     <span>{t("extensions.tabSkills")}</span>
                     <CountPill value={customSkills.length} />
                   </TabsTrigger>
-                  <TabsTrigger value="mcp" className="gap-1.5">
+                  <TabsTrigger value="mcp" className="h-7 flex-none gap-1.5">
                     <Plug className="size-3.5" aria-hidden />
                     <span>{t("extensions.tabMcp")}</span>
                     <CountPill value={filteredMcps.length} />
                   </TabsTrigger>
                   {showStore && (
-                    <TabsTrigger value="store" className="gap-1.5">
+                    <TabsTrigger value="store" className="h-7 flex-none gap-1.5">
                       <Store className="size-3.5" aria-hidden />
                       <span>{t("extensions.tabStore")}</span>
                     </TabsTrigger>
@@ -666,7 +666,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                         className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                       >
                         <ChevronRight
-                          className="size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90"
+                          className="size-3.5 shrink-0 origin-center transition-transform duration-150 group-data-[state=open]:rotate-90"
                           aria-hidden
                         />
                         <Sparkles className="size-3.5 shrink-0" aria-hidden />
@@ -765,7 +765,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                         className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                       >
                         <ChevronRight
-                          className="size-3.5 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-90"
+                          className="size-3.5 shrink-0 origin-center transition-transform duration-150 group-data-[state=open]:rotate-90"
                           aria-hidden
                         />
                         <Sparkles className="size-3.5 shrink-0" aria-hidden />
@@ -800,7 +800,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <CardTitle className="flex items-center gap-2 text-sm">
                       <ChevronRight
-                        className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90"
+                        className="size-4 shrink-0 origin-center text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90"
                         aria-hidden
                       />
                       <span>{t("extensions.locationsTitle")}</span>

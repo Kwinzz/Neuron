@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - First launch: no more duplicate "not installed" notice, no group with AIs that aren't installed, and a new chat opens
   with an installed AI when the default one is missing.
 - Settings: every section can be reached in a small window (Devices, Notifications and Updates were cut off).
+- Small windows: all Extensions tabs stay visible, and a long project name no longer squeezes the chat title.
+- Live threads filtered on a project without chats show its name.
 - A project of a computer with another version of Neuron no longer crashes the context view.
 - Quick prompt: generic CLIs, which it can't use, are no longer offered; long project names leave room for the title.
 - Glass theme: labels of plain buttons stay readable on a light background; dialogs fit a small window.

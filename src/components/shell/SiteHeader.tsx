@@ -84,15 +84,15 @@ export function SiteHeader() {
               onClick={() => useUi.getState().openProject(projectId, "context")}
               title={t("chat.openProject")}
               aria-label={t("shell.openProjectBreadcrumb", { name: section })}
-              className="max-w-60 shrink-0 cursor-pointer truncate rounded-sm text-muted-foreground transition-colors duration-150 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 animate-in fade-in-0 slide-in-from-bottom-1 ease-snappy"
+              className="min-w-0 max-w-[min(15rem,45%)] shrink cursor-pointer truncate rounded-sm text-muted-foreground transition-colors duration-150 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 animate-in fade-in-0 slide-in-from-bottom-1 ease-snappy"
             >
               {section}
             </button>
           ) : (
             <span data-tauri-drag-region key={section} className="shrink-0 text-muted-foreground animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-snappy">{section}</span>
           )}
-          <span data-tauri-drag-region className="text-muted-foreground">/</span>
-          <h1 data-tauri-drag-region key={title} className="truncate font-medium animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-snappy">{title}</h1>
+          <span data-tauri-drag-region className="shrink-0 text-muted-foreground">/</span>
+          <h1 data-tauri-drag-region key={title} className="min-w-0 truncate font-medium animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-snappy">{title}</h1>
         </nav>
         <div data-tauri-drag-region className="ml-auto flex shrink-0 items-center gap-2">
           <Button
