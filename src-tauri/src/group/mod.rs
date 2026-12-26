@@ -82,6 +82,11 @@ enum Cmd {
         member: String,
         reply: oneshot::Sender<AppResult<Vec<GroupMessage>>>,
     },
+    Quotas {
+        group: String,
+        member: String,
+        reply: oneshot::Sender<AppResult<String>>,
+    },
     /// The task board changed; `assigned`: participant that was given a task; `report`: who finished the last task
     /// handed out by whom.
     Tasks {
@@ -426,6 +431,10 @@ impl Rooms {
                     _ => Ok(()),
                 }
             }
+            Cmd::Quotas { group, member, reply } => {
+                let _ = reply.send(self.quota_note(&group, &member).await);
+                Ok(())
+            }
             Cmd::Tasks { group, assigned, report } => {
                 let room = self.room(&group).await?;
                 if let Some(id) = assigned {
@@ -685,7 +694,12 @@ impl Rooms {
         attachments: Vec<Attachment>,
         origin: Option<InterChatOrigin>,
     ) -> AppResult<()> {
-        self.room(group).await?;
+        // A user message resumes a held room. Restore quota rests before deciding who a broadcast is for,
+        // even on the first message after a restart (before the first maintenance tick).
+        let room = self.room(group).await?;
+        if room.work_until.is_some() || room.nonstop.as_ref().is_some_and(|n| !n.paused) {
+            self.rest(group).await?;
+        }
         let message_id = uuid::Uuid::new_v4().to_string();
         let seq = {
             let (id, mid, t) = (group.to_string(), message_id.clone(), text.clone());
@@ -1196,7 +1210,44 @@ impl Rooms {
         Ok(members.iter().map(|m| (m.thread_id.clone(), windows(m))).collect())
     }
 
-    /// Work without the user: who used up its subscription rests until asked by name, and leaves its tasks to the others when it is for long.
+    /// Same live snapshot for a new turn and for an agent checking the board mid-turn.
+    async fn quota_note(&mut self, group: &str, member: &str) -> AppResult<String> {
+        let windows = self.quotas(group).await?;
+        let room = self.room(group).await?;
+        let mut lines = Vec::new();
+        let mut near_limit = false;
+        for m in &room.schedule.members {
+            let used: Vec<_> = windows.get(&m.id).into_iter().flatten().collect();
+            if m.id == member {
+                near_limit = used.iter().any(|w| w.utilization >= 0.8);
+            }
+            let usage =
+                if used.is_empty() { crate::tr!("indisponible", "unavailable") } else { nonstop::describe(&used) };
+            let rest = if nonstop::spent(&used) {
+                crate::i18n::pick(" (épuisé)", " (exhausted)")
+            } else if m.asleep() {
+                crate::i18n::pick(" (au repos, une mention la réveille)", " (resting, a mention wakes it)")
+            } else {
+                ""
+            };
+            lines.push(format!("@{} : {usage}{rest}", m.handle));
+        }
+        let used = lines.join(" ; ");
+        let mut note = if room.at_it() || room.looping() {
+            crate::tr!("Quotas utilisés (repos à {} %) : {used}", "Quotas used (rest at {}%): {used}", room.quota_limit)
+        } else {
+            crate::tr!("Quotas utilisés : {used}", "Quotas used: {used}")
+        };
+        if near_limit {
+            note.push_str(crate::i18n::pick(
+                "\nTu as atteint 80 % sur au moins une période. Termine l'étape en cours, note où tu en es et confie les grosses tâches à l'IA disponible qui a le plus de marge, s'il y en a une.",
+                "\nYou have reached 80% in at least one window. Finish the current step, record your progress and hand large tasks to the available agent with the most quota left, if any.",
+            ));
+        }
+        Ok(note)
+    }
+
+    /// Work without the user: who used up its subscription rests until asked by name.
     async fn rest(&mut self, group: &str) -> AppResult<()> {
         let now = now_ms();
         let windows = self.quotas(group).await?;
@@ -1217,17 +1268,11 @@ impl Rooms {
             }
             let aside = room.schedule.member(id).is_none_or(|m| m.aside.is_some());
             if let (None, Some(until), false) = (before, until, aside) {
-                leaving.push((
-                    id.clone(),
-                    groups_handle(&room.schedule, id),
-                    until - now,
-                    nonstop::describe(&used),
-                    spent,
-                ));
+                leaving.push((groups_handle(&room.schedule, id), until - now, nonstop::describe(&used), spent));
             }
         }
         let alone = room.schedule.members.len() < 2;
-        for (id, handle, wait, used, spent) in leaving {
+        for (handle, wait, used, spent) in leaving {
             let (hours, minutes) = (wait / 3_600_000, wait % 3_600_000 / 60_000);
             let mut text = crate::tr!(
                 "@{handle} se repose : quota atteint ({used}). Reprise dans {hours} h {minutes:02}.",
@@ -1238,15 +1283,6 @@ impl Rooms {
                     " Si vous avez vraiment besoin d'elle, mentionnez @{handle} : elle répond, puis se remet au repos.",
                     " If you really need it, mention @{handle}: it answers, then rests again."
                 ));
-            }
-            if wait >= nonstop::LONG_REST && !alone {
-                let (gid, mid) = (group.to_string(), id.clone());
-                if self.state.db.call(move |c| groups::release_tasks(c, &gid, &mid, now)).await? > 0 {
-                    text.push_str(crate::i18n::pick(
-                        " Ses tâches sont à reprendre par les autres (vérifiez d'abord ce qui est déjà fait).",
-                        " Its tasks are for the others to take (check first what is already done).",
-                    ));
-                }
             }
             self.notice(group, GroupNoticeLevel::Info, None, &text).await?;
         }
@@ -1275,7 +1311,7 @@ impl Rooms {
 
     /// Lets whoever must speak next speak, then saves and shows the group.
     async fn advance(&mut self, group: &str) -> AppResult<()> {
-        let (busy, owners): (Vec<String>, Vec<String>) = {
+        let (mut busy, mut owners): (Vec<String>, Vec<String>) = {
             let id = group.to_string();
             let mut tasks = self.state.db.call(move |c| groups::tasks(c, &id)).await?;
             tasks.retain(|t| t.status != GroupTaskStatus::Done);
@@ -1283,12 +1319,39 @@ impl Rooms {
             (busy, tasks.into_iter().filter(|t| !t.nudged).filter_map(|t| t.owner_id).collect())
         };
         let room = self.room(group).await?;
-        room.schedule.tasks_left(&busy);
         room.schedule.endless = room.at_it();
         if room.at_it() || room.looping() {
             self.rest(group).await?;
         }
+        // A one-turn call can claim files after the initial handoff. Keep the reservation throughout the
+        // turn, then release unfinished work when the participant goes back to sleep, including after Stop.
         let room = self.room(group).await?;
+        let now = now_ms();
+        let mut sleeping = Vec::new();
+        for m in &room.schedule.members {
+            if m.running || (m.is_called() && !m.spent) || !busy.contains(&m.id) || room.schedule.members.len() < 2 {
+                continue;
+            }
+            let long =
+                room.watch.get(&m.id).and_then(|w| w.quota_until).is_some_and(|at| at - now >= nonstop::LONG_REST);
+            if m.aside.is_some() || (m.resting && long) {
+                sleeping.push((m.id.clone(), m.handle.clone()));
+            }
+        }
+        for (id, handle) in sleeping {
+            busy.retain(|owner| owner != &id);
+            owners.retain(|owner| owner != &id);
+            let gid = group.to_string();
+            if self.state.db.call(move |c| groups::release_tasks(c, &gid, &id, now)).await? > 0 {
+                let text = crate::tr!(
+                    "@{handle} se repose. Ses tâches inachevées sont disponibles pour les autres.",
+                    "@{handle} is resting. Others can take over its unfinished tasks."
+                );
+                self.notice(group, GroupNoticeLevel::Info, None, &text).await?;
+            }
+        }
+        let room = self.room(group).await?;
+        room.schedule.tasks_left(&busy);
         let mut step = room.schedule.next(&owners);
         if room.at_it() {
             // Nobody works: the first one that still has ideas goes on at once.
@@ -1343,8 +1406,6 @@ impl Rooms {
             m.answered_by.iter().map(|id| format!("@{}", groups_handle(&room.schedule, id))).collect();
         let work = room.nonstop.clone().filter(|_| room.at_it());
         let called = m.is_called();
-        let asleep: HashSet<String> =
-            room.schedule.members.iter().filter(|m| m.asleep()).map(|m| m.id.clone()).collect();
         let (messages, latest, tasks, origin, unbriefed) = {
             let (gid, mid) = (group.to_string(), member.to_string());
             self.state
@@ -1394,23 +1455,12 @@ impl Rooms {
                  and nothing more. You rest again at the end of this turn.)",
             ));
         } else if let Some(work) = work {
-            let windows = self.quotas(group).await?;
-            let quotas: Vec<String> = names
-                .iter()
-                .filter_map(|n| {
-                    let used = nonstop::describe(&windows.get(&n.id)?.iter().collect::<Vec<_>>());
-                    let rests = if asleep.contains(&n.id) {
-                        crate::i18n::pick(" (au repos, une mention la réveille)", " (resting, a mention wakes it)")
-                    } else {
-                        ""
-                    };
-                    (!used.is_empty()).then(|| format!("@{} : {used}{rests}", n.handle))
-                })
-                .collect();
-            text.push_str(&nonstop_note(&work, wake == Wake::Round, names.len() == 1, &quotas));
+            text.push_str(&nonstop_note(&work, wake == Wake::Round, names.len() == 1));
         } else if wake == Wake::Round {
             text.push_str(&round_note(minutes));
         }
+        text.push_str("\n\n");
+        text.push_str(&self.quota_note(group, member).await?);
         if unbriefed {
             let handles: Vec<String> = names.iter().map(|n| n.handle.clone()).collect();
             text = format!("{}\n\n{text}", intro(&handle, &handles).trim());
@@ -1799,7 +1849,7 @@ fn round_note(minutes: i64) -> String {
 }
 
 /// 24/7 work, added to each turn: the goal survives a full context, and nobody waits for the user.
-fn nonstop_note(work: &GroupNonstop, round: bool, alone: bool, quotas: &[String]) -> String {
+fn nonstop_note(work: &GroupNonstop, round: bool, alone: bool) -> String {
     let mut out = crate::tr!(
         "\n\n**Mode 24h/24** : le travail continue sans l'utilisateur, jusqu'à ce qu'il l'arrête. Ne lui pose pas de \
          question et n'attends pas son accord : choisis l'option la plus prudente. Rien d'irréversible hors du projet \
@@ -1811,14 +1861,6 @@ fn nonstop_note(work: &GroupNonstop, round: bool, alone: bool, quotas: &[String]
          Goal: {}",
         defused(&work.goal)
     );
-    if !quotas.is_empty() {
-        out.push_str(&crate::tr!(
-            "\nQuotas utilisés (repos à {} %) : {}",
-            "\nQuotas used (rest at {}%): {}",
-            work.quota_limit,
-            quotas.join(" ; ")
-        ));
-    }
     if !round {
         return out;
     }
@@ -1853,14 +1895,14 @@ fn intro_alone(handle: &str) -> String {
         "\n## Travail suivi par Neuron\n\
          Tu es **{handle}**, seule IA de ce chat pour l'instant : d'autres peuvent le rejoindre. Chaque message reçu porte \
          son auteur (`<message de=\"…\">`).\n\
-         - Outil MCP `neuron_group` : tes tâches, gardées par Neuron (`tasks`, `add_task`, `claim`, `complete`) ; `post` \
+         - Outil MCP `neuron_group` : tes tâches et quotas (`tasks`, `add_task`, `claim`, `complete`) ; `post` \
          pour un message immédiat sans finir ton tour.\n\
          - Le dernier texte de ton tour est publié dans le chat : fais court. Rien à dire ni à faire : réponds seulement \
          `<!-- neuron: pass -->` ; jamais face à un message de l'utilisateur.\n",
         "\n## Work followed by Neuron\n\
          You are **{handle}**, the only AI of this chat for now: others may join. Each message you get names its author \
          (`<message from=\"…\">`).\n\
-         - MCP tool `neuron_group`: your tasks, kept by Neuron (`tasks`, `add_task`, `claim`, `complete`); `post` for a \
+         - MCP tool `neuron_group`: your tasks and quotas (`tasks`, `add_task`, `claim`, `complete`); `post` for a \
          message right now without ending your turn.\n\
          - The last text of your turn is posted in the chat: keep it short. Nothing to say nor do: only answer \
          `<!-- neuron: pass -->`; never to a message of the user.\n"
@@ -1906,7 +1948,7 @@ pub fn intro(handle: &str, members: &[String]) -> String {
          agir ou répondre. Celui qui t'a mentionné reçoit ta réponse d'office : inutile de le mentionner en \
          retour. Rien d'utile à ajouter à ce que disent les autres agents : réponds seulement \
          `<!-- neuron: pass -->` ; jamais face à un message de l'utilisateur, il attend une réponse.\n\
-         - Outil MCP `neuron_group` : `tasks`, `add_task`, `claim`, `complete`, `release`, `post` (message immédiat \
+         - Outil MCP `neuron_group` : `tasks` (tâches et quotas à jour), `add_task`, `claim`, `complete`, `release`, `post` (message immédiat \
          sans finir ton tour), `read` (relire la conversation). Résultat déjà \
          publié avec `post` : ne le répète pas, termine par `<!-- neuron: pass -->`.\n\
          - **Avant de modifier un fichier**, prends la tâche avec `claim` et ses `files` ; ne touche pas aux fichiers \
@@ -1926,7 +1968,7 @@ pub fn intro(handle: &str, members: &[String]) -> String {
          or answer. Whoever mentioned you gets your answer anyway: no need to mention them back. \
          Nothing useful to add to what the other agents say: only answer `<!-- neuron: pass -->`; never to a \
          message of the user, who expects an answer.\n\
-         - MCP tool `neuron_group`: `tasks`, `add_task`, `claim`, `complete`, `release`, `post` (message right now \
+         - MCP tool `neuron_group`: `tasks` (current tasks and quotas), `add_task`, `claim`, `complete`, `release`, `post` (message right now \
          without ending your turn), `read` (the conversation again). Result already posted \
          with `post`: don't repeat it, end with `<!-- neuron: pass -->`.\n\
          - **Before changing a file**, take the task with `claim` and its `files`; leave files reserved by someone \

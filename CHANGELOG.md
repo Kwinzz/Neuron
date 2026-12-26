@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - Continuous work also spares the quotas, like the 24/7 mode: an AI that reaches the limit (95% by default) rests until
   the reset and the others go on. They know that an `@` still wakes it for one turn. When everyone rests, the work waits
   for the first reset.
+- The AIs of a group see everyone's quotas at each turn, and can check them again while they work. From 80%, an AI is
+  told to finish its step, note where it stands and hand the big tasks to the one with the most quota left.
 
 ### Changed
 - In a group, the arrow next to a name only shows who a message starts with (`@Name …`), not everyone it mentions.

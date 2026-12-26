@@ -862,6 +862,24 @@ async fn a_chat_at_work_does_not_become_a_group() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn every_participant_sees_quotas_and_can_check_again_mid_turn() {
+    let b = bench(|_, _, _| Act::Hang);
+    b.use_up(AgentKind::ClaudeCode, 0.46, 3_600_000).await;
+    b.use_up(AgentKind::Codex, 0.80, 3_600_000).await;
+    let id = b.create("bonjour").await;
+    let state = b.settle(&id, "all called", |_| b.received.lock().unwrap().len() == 3).await;
+    for agent in TRIO {
+        let text = &b.received(agent)[0];
+        assert_eq!(text.matches("Quotas utilisés").count(), 1);
+        assert!(text.contains("@Claude : 5 h 46 %") && text.contains("@Codex : 5 h 80 %"), "{text}");
+        assert_eq!(text.contains("Termine l'étape"), agent == AgentKind::Codex);
+    }
+    b.use_up(AgentKind::Codex, 0.17, 3_600_000).await;
+    let board = run(&b.state, &state.members[2].thread_id, act("tasks")).await.unwrap();
+    assert!(board.contains("@Codex : 5 h 17 %") && !board.contains("Termine l'étape"), "{board}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn working_around_the_clock_starts_pauses_goes_on_and_stops() {
     let b = bench(|_, _, _| Act::Slow("fini".into()));
     let id = b.solo(AgentKind::ClaudeCode, "bonjour").await;
@@ -877,6 +895,7 @@ async fn working_around_the_clock_starts_pauses_goes_on_and_stops() {
     let read = b.received(AgentKind::ClaudeCode);
     assert_eq!(read.len(), 2);
     assert!(read[1].contains("corriger tous les bugs"));
+    assert_eq!(read[1].matches("Quotas utilisés (repos à 95 %)").count(), 1);
 
     // Another goal doesn't wait for the end of the rest.
     set(GroupNonstopMode::On, "écrire la doc").await.unwrap();
@@ -1008,6 +1027,43 @@ async fn continuous_work_rests_near_the_quota_and_a_colleague_may_still_call() {
     let read = b.received(AgentKind::Codex);
     assert_eq!(read.len(), before + 1, "one turn, then it rests again");
     assert!(read[before].contains("Tu es au repos") && read[before].contains("un avis"), "{}", read[before]);
+    assert_eq!(read[before].matches("Quotas utilisés (repos à 95 %)").count(), 1);
+    assert!(read[before].contains("@Codex : 5 h 96 % (au repos"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rest_after_a_call_releases_work_even_if_stopped() {
+    let b = bench(|_, text, _| if text.contains("vérifie ces fichiers") { Act::Hang } else { Act::Say(PASS.into()) });
+    let id = b.create("bonjour").await;
+    let codex = b.until(&id, GroupPhase::Done).await.members[2].thread_id.clone();
+    b.state.groups.aside(&id, &codex, Some(0)).await.unwrap();
+    b.state.groups.send_user(&id, "@Codex vérifie ces fichiers", vec![], None).await.unwrap();
+    b.settle(&id, "called", |_| b.received(AgentKind::Codex).last().unwrap().contains("vérifie ces fichiers")).await;
+    let mut claim = act("claim");
+    claim.title = Some("tests".into());
+    claim.files = vec!["tests.rs".into()];
+    run(&b.state, &codex, claim).await.unwrap();
+    assert_eq!(b.group(&id).await.tasks[0].owner.as_deref(), Some("Codex"));
+    b.state.groups.stop(&id).await.unwrap();
+    let state = b.until(&id, GroupPhase::Stopped).await;
+    assert_eq!(state.tasks[0].owner, None);
+    assert_eq!(state.members[2].rest.unwrap().reason, GroupRestReason::User);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rest_after_restart_does_not_turn_a_broadcast_into_a_call() {
+    let b = bench(|_, text, _| if text.contains("continuez maintenant") { Act::Hang } else { Act::Say(PASS.into()) });
+    let id = b.create("bonjour").await;
+    b.until(&id, GroupPhase::Done).await;
+    b.state.groups.forgotten(&id).await.unwrap();
+    let before = b.received(AgentKind::Codex).len();
+    b.use_up(AgentKind::Codex, 0.96, 3_600_000).await;
+    let gid = id.clone();
+    b.state.db.call(move |c| groups::set_work_until(c, &gid, Some(now_ms() + 7_200_000))).await.unwrap();
+    b.state.groups.send_user(&id, "continuez maintenant", vec![], None).await.unwrap();
+    let state = b.until(&id, GroupPhase::Running).await;
+    assert_eq!(state.members[2].rest.map(|r| r.reason), Some(GroupRestReason::Quota));
+    assert_eq!(b.received(AgentKind::Codex).len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

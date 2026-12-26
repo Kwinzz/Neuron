@@ -102,7 +102,8 @@ pub async fn run(state: &Shared, caller: &str, input: GroupToolInput) -> AppResu
         }
         "tasks" => {
             let text = board(&state.db.call(move |c| groups::tasks(c, &gid)).await?);
-            Ok(with_news(state, caller, text).await)
+            let quotas = state.groups.ask(|reply| super::Cmd::Quotas { group, member: me, reply }).await?;
+            Ok(with_news(state, caller, format!("{text}\n\n{quotas}")).await)
         }
         "add_task" | "claim" | "complete" | "release" => {
             let act = action.clone();
