@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
   long turn.
 
 ### Security
+- Updated dependencies with known flaws (JSON parsing, encryption).
 - An AI that gets a message from the AI of another chat is told so, and asked not to
   delete, publish or send anything without your agreement: it took it for a message of yours.
 
