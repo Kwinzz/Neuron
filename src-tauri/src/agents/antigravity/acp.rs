@@ -4,7 +4,7 @@
 //! handshake, version check, live `session/set_mode` / `session/set_config_option`, interactive
 //! `session/request_permission` routing, `session/cancel` interrupts, and `session/close` shutdown.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -1069,10 +1069,55 @@ async fn run_side_question(
     outcome
 }
 
+/// Only a distinct child may be prompted, closed and passed to `conversations clean -y`.
+fn fork_session_id(result: Option<&Value>, parent: &str) -> Result<String, String> {
+    let id = result.and_then(|r| r.get("sessionId")).and_then(Value::as_str).unwrap_or_default();
+    if id.is_empty() || id.trim() != id || id.starts_with('-') || id.eq_ignore_ascii_case(parent.trim()) {
+        return Err(crate::tr!(
+            "Identifiant de session /btw invalide ou identique à la conversation principale.",
+            "Invalid /btw session ID or the same ID as the main conversation."
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+enum SideSetting {
+    Model(String),
+    Effort,
+}
+
+impl SideSetting {
+    fn check(&self, result: Option<&Value>, error: Option<&Value>) -> Result<(), String> {
+        match self {
+            Self::Model(model) => {
+                let selected = result
+                    .and_then(|r| r.get("configOptions"))
+                    .and_then(Value::as_array)
+                    .and_then(|opts| config_current_value(opts, "model"));
+                if error.is_some() || result.is_none() || selected.as_ref().is_some_and(|id| id != model) {
+                    let reason = error.map(format_rpc_error).unwrap_or_else(|| {
+                        crate::tr!("sélection du modèle non confirmée", "model selection not confirmed")
+                    });
+                    return Err(crate::tr!(
+                        "Antigravity n’a pas activé le modèle {model} pour /btw ({reason}). Question non envoyée.",
+                        "Antigravity could not activate model {model} for /btw ({reason}). Question not sent."
+                    ));
+                }
+            }
+            Self::Effort => {
+                if let Some(err) = error {
+                    tracing::debug!(%err, "agy acp /btw effort reply error");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 enum SidePhase {
     Initializing { init_req_id: u64 },
     Forking { fork_req_id: u64, tried_unpinned: bool },
-    Configuring { pending_cfg: HashSet<u64>, session_id: String },
+    Configuring { pending_cfg: HashMap<u64, SideSetting>, session_id: String },
     Prompting { prompt_req_id: u64, session_id: String, answer: String },
 }
 
@@ -1222,17 +1267,7 @@ async fn side_question_session(
                         return Err(format_rpc_error(err));
                     }
                 } else {
-                    let Some(session_id) = result
-                        .and_then(|r| r.get("sessionId"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                    else {
-                        return Err(crate::tr!(
-                            "Identifiant de session ACP manquant lors du fork.",
-                            "Missing ACP sessionId when forking session."
-                        ));
-                    };
+                    let session_id = fork_session_id(result, parent_session_id)?;
                     *fork_sid = Some(session_id.clone());
 
                     let cfg_opts = result
@@ -1243,14 +1278,14 @@ async fn side_question_session(
                     let default_model = config_current_value(cfg_opts, "model");
                     let default_thought = config_current_value(cfg_opts, "thought_level");
                     let (target_model, target_thought) = split_model_effort(desired_model, desired_effort);
-                    let mut pending_cfg = HashSet::new();
+                    let mut pending_cfg = HashMap::new();
 
                     if let Some(m) = target_model.as_deref()
                         && default_model.as_deref() != Some(m)
                     {
                         let cid = *next_id;
                         *next_id += 1;
-                        pending_cfg.insert(cid);
+                        pending_cfg.insert(cid, SideSetting::Model(m.to_owned()));
                         let req = json!({
                             "jsonrpc": "2.0",
                             "id": cid,
@@ -1266,7 +1301,7 @@ async fn side_question_session(
                     {
                         let cid = *next_id;
                         *next_id += 1;
-                        pending_cfg.insert(cid);
+                        pending_cfg.insert(cid, SideSetting::Effort);
                         let req = json!({
                             "jsonrpc": "2.0",
                             "id": cid,
@@ -1286,10 +1321,8 @@ async fn side_question_session(
                 }
             }
             SidePhase::Configuring { pending_cfg, session_id } => {
-                if pending_cfg.remove(&resp_id) {
-                    if let Some(err) = error {
-                        tracing::debug!(%err, "agy acp /btw config reply error");
-                    }
+                if let Some(setting) = pending_cfg.remove(&resp_id) {
+                    setting.check(result, error)?;
                     if pending_cfg.is_empty() {
                         let sid = std::mem::take(session_id);
                         next_phase = Some(send_side_prompt(stdin, next_id, sid, question, history).await?);
@@ -1322,5 +1355,28 @@ mod tests {
         let only_yes = [json!({"optionId": "yes", "kind": "allow_once"})];
         assert_eq!(pick_option_id(&only_yes, true).as_deref(), Some("yes"));
         assert_eq!(pick_option_id(&only_yes, false), None);
+        assert_eq!(permission_reply(json!(1), &only_yes, false)["result"]["outcome"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn only_a_distinct_fork_can_be_cleaned_up() {
+        assert!(fork_session_id(None, "parent").is_err());
+        for id in ["", "  ", "parent", "PARENT", " parent ", "--yes"] {
+            assert!(fork_session_id(Some(&json!({"sessionId": id})), "parent").is_err());
+        }
+        assert_eq!(fork_session_id(Some(&json!({"sessionId": "child"})), "parent").unwrap(), "child");
+    }
+
+    #[test]
+    fn model_refusal_aborts_the_side_question() {
+        let setting = SideSetting::Model("chosen".into());
+        let error = json!({"code": -32602, "message": "Unavailable"});
+        let message = setting.check(None, Some(&error)).unwrap_err();
+        assert!(message.contains("chosen") && message.contains("Unavailable"));
+        let selected = |id: &str| json!({"configOptions": [{"id":"model", "currentValue": id}]});
+        assert!(setting.check(Some(&selected("default")), None).is_err());
+        assert!(setting.check(Some(&selected("chosen")), None).is_ok());
+        assert!(setting.check(None, None).is_err());
+        assert!(SideSetting::Effort.check(None, Some(&error)).is_ok());
     }
 }
