@@ -30,7 +30,7 @@ async fn backfill(state: &AppState) {
     }
 }
 
-/// Subscription quotas (Antigravity `/quota` and Claude Code `/usage`, 0 tokens): shortly after startup, then every
+/// Subscription quotas (Antigravity `/quota`, Claude Code `/usage`, Codex `app-server`, 0 tokens): shortly after startup, then every
 /// 5 min, so usage from outside Neuron (web, terminal, IDE, another device) and window resets show up too.
 pub fn spawn_quota_refresh(state: &Shared) {
     let state = Arc::clone(state);
@@ -40,6 +40,7 @@ pub fn spawn_quota_refresh(state: &Shared) {
             tokio::join!(
                 crate::agents::antigravity::quota::refresh(state.db.clone(), Arc::clone(&state.events)),
                 crate::agents::claude::quota::refresh(state.db.clone(), Arc::clone(&state.events)),
+                crate::agents::codex::quota::refresh(state.db.clone(), Arc::clone(&state.events)),
             );
             tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
         }

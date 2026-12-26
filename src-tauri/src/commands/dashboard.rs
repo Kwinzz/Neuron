@@ -75,6 +75,7 @@ pub(crate) async fn refresh_quotas_inner(state: &Shared) -> AppResult<()> {
         Arc::clone(&state.events),
     ));
     tauri::async_runtime::spawn(crate::agents::claude::quota::refresh(state.db.clone(), Arc::clone(&state.events)));
+    tauri::async_runtime::spawn(crate::agents::codex::quota::refresh(state.db.clone(), Arc::clone(&state.events)));
     Ok(())
 }
 

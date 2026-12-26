@@ -3,7 +3,7 @@
 use crate::state::Shared;
 
 /// Starts every background task that does not depend on a desktop window: agents left by a crash, memory file watcher, idle agent reaper,
-/// deleted-thread purge, model price cache refresh, subscription quota refresh (Antigravity + Claude Code), periodic
+/// deleted-thread purge, model price cache refresh, subscription quota refresh (Antigravity, Claude Code, Codex), periodic
 /// CLI usage import, sub-agent process watch, group chats and the remote endpoint.
 pub fn start(state: &Shared) {
     crate::agents::orphans::spawn_cleanup(state);

@@ -641,6 +641,7 @@ impl Rooms {
                 match agent {
                     Some(AgentKind::ClaudeCode) => crate::agents::claude::quota::refresh(db, events).await,
                     Some(AgentKind::Antigravity) => crate::agents::antigravity::quota::refresh(db, events).await,
+                    Some(AgentKind::Codex) => crate::agents::codex::quota::refresh(db, events).await,
                     _ => {}
                 }
             });

@@ -100,7 +100,8 @@ pub struct CodexContextUsage {
 /// Latest rate limits and context usage recorded for a Codex thread.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ThreadSnapshot {
-    pub limits: Option<Vec<RateLimitWindow>>,
+    /// When Codex wrote them (Unix ms) and the windows.
+    pub limits: Option<(i64, Vec<RateLimitWindow>)>,
     pub context: Option<CodexContextUsage>,
 }
 
@@ -139,7 +140,7 @@ fn read_snapshot_in(root: &Path, thread_id: &str) -> ThreadSnapshot {
     let Ok(text) = std::fs::read_to_string(file) else {
         return ThreadSnapshot::default();
     };
-    let limits = text.lines().rev().find_map(from_log_line).map(|(_, windows)| windows);
+    let limits = text.lines().rev().find_map(from_log_line);
     let context = text.lines().rev().find_map(context_from_log_line);
     ThreadSnapshot { limits, context }
 }
@@ -218,7 +219,7 @@ mod tests {
 
         let snap = read_snapshot_in(&root, "th-ctx");
         assert_eq!(snap.context, Some(CodexContextUsage { used_tokens: 152_300, window_tokens: Some(258_400) }));
-        assert_eq!(snap.limits.as_ref().map(|w| w.len()), Some(1));
+        assert_eq!(snap.limits.as_ref().map(|(_, w)| w.len()), Some(1));
         assert!(
             context_from_log_line(r#"{"type":"event_msg","payload":{"type":"token_count","info":null}}"#).is_none()
         );

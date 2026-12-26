@@ -5,6 +5,7 @@
 
 pub mod limits;
 pub mod parser;
+pub mod quota;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -245,6 +246,7 @@ async fn session_loop(
         let mut lines = BufReader::new(stdout).lines();
         let mut parser = CodexParser::new(uuid::Uuid::new_v4().simple().to_string());
         let started = std::time::Instant::now();
+        let started_at = crate::util::now_ms();
         let mut completed = false;
         let mut shutdown = false;
 
@@ -329,7 +331,8 @@ async fn session_loop(
         if !shutdown {
             if let Some(id) = thread.clone() {
                 if let Ok(snapshot) = tokio::task::spawn_blocking(move || limits::read_thread_snapshot(&id)).await {
-                    if let Some(windows) = snapshot.limits {
+                    // A turn that failed early wrote none: the file still ends with those of an older turn.
+                    if let Some((_, windows)) = snapshot.limits.filter(|(at, _)| *at >= started_at) {
                         let _ = events.send(AdapterEvent::RateLimits(windows));
                     }
                     if let Some(ctx) = snapshot.context {

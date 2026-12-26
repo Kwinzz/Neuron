@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Fixed
+- Codex quotas are asked to your account, every few minutes and without using tokens: a change of plan (Free to Plus)
+  or a reset shows up without waiting for Codex to work again.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

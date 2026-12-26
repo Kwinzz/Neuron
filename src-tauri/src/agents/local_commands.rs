@@ -600,7 +600,10 @@ pub async fn run(db: &Db, events: &Arc<dyn EventSink>, rt: &ThreadRuntime, cmd: 
         (AgentKind::Antigravity, "models") => run_cli(&agy_bin(), &["models".into()], &cwd).await,
         (AgentKind::Antigravity, "changelog") => run_cli(&agy_bin(), &["changelog".into()], &cwd).await,
         (AgentKind::Codex, "features") => run_codex_features(&cwd, &cmd.args).await,
-        (AgentKind::Codex, "usage") => render_codex_usage(db).await,
+        (AgentKind::Codex, "usage") => {
+            crate::agents::codex::quota::refresh(db.clone(), Arc::clone(events)).await;
+            render_codex_usage(db).await
+        }
         (AgentKind::Codex, "compact") => Ok(crate::tr!(
             "Codex ne sait pas compacter à la demande quand il est piloté par Neuron : il le fait tout seul quand le contexte est presque plein. Pour repartir de zéro : `/new`.",
             "Codex can't compact on demand when driven by Neuron: it does so by itself when the context is nearly full. To start afresh: `/new`."
