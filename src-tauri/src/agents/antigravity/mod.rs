@@ -10,6 +10,7 @@
 
 pub mod acp;
 pub mod parser;
+pub mod questions;
 pub mod quota;
 
 use std::path::Path;

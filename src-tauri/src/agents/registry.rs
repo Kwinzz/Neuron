@@ -129,6 +129,8 @@ struct ActiveSession {
     stale: bool,
     /// A turn is in progress (from the prompt until TurnComplete).
     busy: bool,
+    /// Messages sent during the turn that each get their own (every CLI but Claude Code, which answers them together).
+    queued: u32,
     /// When the current turn's first prompt was sent (total time shown under the turn).
     turn_started: Option<Instant>,
     /// Effective permission mode of the current turn (`"plan"` only if the turn stayed in Plan mode).
@@ -642,8 +644,29 @@ impl AgentRegistry {
             text
         };
         emit(sink, thread_id, AgentEvent::ThreadStatusChanged { status: ThreadStatus::Starting, detail: None });
-        // A stop from before this message must not cancel it.
+        // A stop from before this message must not cancel it: it goes out once the stopped turn is over.
         self.pending_stops.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(thread_id);
+        let runtime = if self.stop_under_way(thread_id) {
+            let deadline = Instant::now() + STOP_GRACE + Duration::from_secs(3);
+            while self.stop_under_way(thread_id) && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if self.pending_stops.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(thread_id) {
+                tracing::info!(thread = %thread_id, "prompt dropped: stopped again before it was sent");
+                return Ok(());
+            }
+            let id = thread_id.to_string();
+            let fresh = db
+                .call(move |c| {
+                    threads::set_status(c, &id, ThreadStatus::Starting, now_ms())?;
+                    threads::runtime(c, &id)
+                })
+                .await?;
+            emit(sink, thread_id, AgentEvent::ThreadStatusChanged { status: ThreadStatus::Starting, detail: None });
+            fresh.unwrap_or(runtime)
+        } else {
+            runtime
+        };
 
         for attempt in 0..2 {
             let sender = match self.ensure_session(state, &runtime).await {
@@ -701,6 +724,8 @@ impl AgentRegistry {
                         if !s.busy {
                             s.turn_started = Some(Instant::now());
                             s.turn_permission_mode = Some(s.permission_mode.clone());
+                        } else if runtime.agent != AgentKind::ClaudeCode {
+                            s.queued += 1;
                         }
                         s.busy = true;
                         s.task_plan.mark_new_turn();
@@ -919,6 +944,7 @@ impl AgentRegistry {
                 shutdown_requested: false,
                 stale: false,
                 busy: false,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -1134,11 +1160,18 @@ impl AgentRegistry {
     }
 
     /// Stop the current turn: interrupt, then kill the process tree if it doesn't comply in time.
+    /// A stop was asked and the turn isn't over yet.
+    fn stop_under_way(&self, thread_id: &str) -> bool {
+        self.lock().get(thread_id).is_some_and(|s| s.stop_requested)
+    }
+
     pub fn stop(self: &Arc<Self>, events: &Arc<dyn EventSink>, db: &Db, thread_id: &str) -> AppResult<()> {
         let stop_gen = {
             let mut sessions = self.lock();
-            let Some(session) = sessions.get_mut(thread_id) else {
-                // No process yet (still starting): remember the stop and end the turn now.
+            // Between two turns there is nothing to interrupt: the CLI wouldn't answer, and would be killed for it.
+            let at_work = |s: &&mut ActiveSession| s.busy || !s.bg_tasks.is_empty() || !s.pending.is_empty();
+            let Some(session) = sessions.get_mut(thread_id).filter(at_work) else {
+                // Still starting, or its message not sent yet: remember the stop and end the turn now.
                 drop(sessions);
                 self.pending_stops
                     .lock()
@@ -1147,14 +1180,22 @@ impl AgentRegistry {
                 let (db, id, events) = (db.clone(), thread_id.to_string(), Arc::clone(events));
                 tauri::async_runtime::spawn(async move {
                     let tid = id.clone();
-                    let _ = db
+                    let ended = db
                         .call(move |c| {
+                            // Already over (stop pressed as the answer ended): nothing was cancelled.
+                            if !threads::get(c, &tid)?.is_some_and(|t| t.status.is_active()) {
+                                return Ok(false);
+                            }
                             let now = now_ms();
                             chat::close_dangling_tools(c, &tid, now)?;
                             crate::db::subagents::close_running_for_thread(c, &tid, SubagentStatus::Failed, now)?;
-                            threads::set_status(c, &tid, ThreadStatus::Cancelled, now)
+                            threads::set_status(c, &tid, ThreadStatus::Cancelled, now)?;
+                            Ok(true)
                         })
                         .await;
+                    if !matches!(ended, Ok(true)) {
+                        return;
+                    }
                     emit(
                         events.as_ref(),
                         &id,
@@ -1163,7 +1204,13 @@ impl AgentRegistry {
                 });
                 return Ok(());
             };
-            session.stop_requested = true;
+            if std::mem::replace(&mut session.stop_requested, true) {
+                // Asked again: also for a message waiting for this stop to end.
+                self.pending_stops
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(thread_id.to_string());
+            }
             // Deny pending permissions so the agent is not left waiting.
             for (request_id, PendingPermission { input, .. }) in session.pending.drain() {
                 let _ = session.commands.send(SessionCommand::Permission(PermissionDecision {
@@ -2119,12 +2166,20 @@ impl AgentRegistry {
                     let mut wall_ms = None;
                     let mut dangling_subs = Vec::new();
                     let mut turn_mode = None;
+                    let mut next_turn = false;
                     if let Some(s) = self.lock().get_mut(&id).filter(|s| s.generation == generation) {
-                        s.busy = false;
                         s.idle_since = Instant::now();
                         wall_ms =
                             s.turn_started.take().map(|t| i64::try_from(t.elapsed().as_millis()).unwrap_or(i64::MAX));
                         turn_mode = Some(s.turn_permission_mode.take().unwrap_or_else(|| s.permission_mode.clone()));
+                        // The CLI goes on with the next message: still at work, a stop drops it.
+                        next_turn = s.queued > 0 && !stopped;
+                        s.queued = if next_turn { s.queued - 1 } else { 0 };
+                        s.busy = next_turn;
+                        if next_turn {
+                            s.turn_started = Some(Instant::now());
+                            s.turn_permission_mode = Some(s.permission_mode.clone());
+                        }
                         dangling_subs = s.subagents.finish_all();
                     }
                     let turn_mode = turn_mode.unwrap_or_else(|| rt.permission_mode.clone());
@@ -2236,7 +2291,9 @@ impl AgentRegistry {
                     } else if let Some(message) = error {
                         let issue = access::classify_error(&message);
                         emit(sink, &id, AgentEvent::ThreadError { message, fatal: false, issue });
-                        ThreadStatus::Error
+                        if next_turn { ThreadStatus::Starting } else { ThreadStatus::Error }
+                    } else if next_turn {
+                        ThreadStatus::Starting
                     } else {
                         ThreadStatus::Done
                     };
@@ -2662,6 +2719,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -2797,6 +2855,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now() - Duration::from_secs(600),
@@ -2931,6 +2990,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now() - Duration::from_secs(600),
@@ -3307,6 +3367,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -3474,6 +3535,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -3648,6 +3710,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: Some(Instant::now()),
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -3839,6 +3902,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -3944,6 +4008,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: Some(Instant::now()),
                 turn_permission_mode: None,
                 idle_since: Instant::now(),
@@ -4091,6 +4156,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: Some(Instant::now()),
                 turn_permission_mode: Some("plan".into()),
                 idle_since: Instant::now(),
@@ -4163,6 +4229,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: Some(Instant::now()),
                 turn_permission_mode: Some("acceptEdits".into()),
                 idle_since: Instant::now(),
@@ -4242,6 +4309,7 @@ mod tests {
                 shutdown_requested: false,
                 stale: false,
                 busy: true,
+                queued: 0,
                 turn_started: None,
                 turn_permission_mode: None,
                 idle_since: Instant::now(),

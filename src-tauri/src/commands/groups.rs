@@ -139,6 +139,20 @@ pub async fn set_group_turns(state: State<'_, Shared>, thread_id: String, max_tu
     set_group_turns_inner(&state, thread_id, max_turns).await
 }
 
+/// Longest continuous work (minutes).
+const MAX_WORK_MINUTES: u32 = 12 * 60;
+
+pub(crate) async fn set_group_work_inner(state: &AppState, thread_id: String, minutes: Option<u32>) -> AppResult<()> {
+    let until = minutes.filter(|m| *m > 0).map(|m| crate::util::now_ms() + i64::from(m.min(MAX_WORK_MINUTES)) * 60_000);
+    state.groups.work_until(&thread_id, until).await
+}
+
+/// Continuous work for `minutes`: the group starts another round whenever it has nothing left to do (`None`: off).
+#[tauri::command]
+pub async fn set_group_work(state: State<'_, Shared>, thread_id: String, minutes: Option<u32>) -> AppResult<()> {
+    set_group_work_inner(&state, thread_id, minutes).await
+}
+
 pub(crate) async fn get_group_work_inner(
     state: &AppState,
     member_id: String,

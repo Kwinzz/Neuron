@@ -210,6 +210,8 @@ pub fn match_command(agent: AgentKind, text: &str) -> Option<LocalCommand> {
         (AgentKind::Antigravity, "mcp" | "agents" | "models" | "changelog") => true,
         // Codex CLI subcommands & stored quota usage.
         (AgentKind::Codex, "mcp" | "doctor" | "features" | "usage") => true,
+        // Doesn't exist in `codex exec`: sent as a message, the model would claim it did it.
+        (AgentKind::Codex, "compact") | (AgentKind::Codex | AgentKind::Antigravity, "clear") => true,
         _ => false,
     };
     if !supported {
@@ -586,11 +588,27 @@ pub async fn run(db: &Db, events: &Arc<dyn EventSink>, rt: &ThreadRuntime, cmd: 
         (AgentKind::ClaudeCode, "usage") => crate::agents::claude::quota::run_for_chat(db, events.as_ref()).await,
         (AgentKind::ClaudeCode, "hooks") => Ok(render_claude_hooks(&cwd)),
         (AgentKind::ClaudeCode, "agents") => render_claude_agents(&cwd).await,
-        (AgentKind::Antigravity, "agents") => run_cli(&agy_bin(), &["agents".into()], &cwd).await,
+        (AgentKind::Antigravity, "agents") => {
+            let out = run_cli(&agy_bin(), &["agents".into()], &cwd).await?;
+            // The CLI prints nothing when there is none.
+            Ok(if out == crate::tr!("Terminé.", "Done.") {
+                crate::tr!("Aucun agent Antigravity configuré.", "No Antigravity agents configured.")
+            } else {
+                out
+            })
+        }
         (AgentKind::Antigravity, "models") => run_cli(&agy_bin(), &["models".into()], &cwd).await,
         (AgentKind::Antigravity, "changelog") => run_cli(&agy_bin(), &["changelog".into()], &cwd).await,
         (AgentKind::Codex, "features") => run_codex_features(&cwd, &cmd.args).await,
         (AgentKind::Codex, "usage") => render_codex_usage(db).await,
+        (AgentKind::Codex, "compact") => Ok(crate::tr!(
+            "Codex ne sait pas compacter à la demande quand il est piloté par Neuron : il le fait tout seul quand le contexte est presque plein. Pour repartir de zéro : `/new`.",
+            "Codex can't compact on demand when driven by Neuron: it does so by itself when the context is nearly full. To start afresh: `/new`."
+        )),
+        (_, "clear") => Ok(crate::tr!(
+            "Pour repartir de zéro avec les mêmes réglages : `/new`. Ce chat reste dans la barre latérale.",
+            "To start afresh with the same settings: `/new`. This chat stays in the sidebar."
+        )),
         _ => Err(AppError::Invalid(crate::tr!(
             "commande locale non prise en charge : /{}",
             "unsupported local command: /{}",
@@ -1054,7 +1072,7 @@ fn render_generic_plugins_json(raw: &str, provider: &str) -> String {
     let Ok(val) = serde_json::from_str::<Value>(raw) else {
         return raw.to_string();
     };
-    let arr = val.as_array().or_else(|| val.get("plugins").and_then(Value::as_array));
+    let arr = val.as_array().or_else(|| ["plugins", "installed"].iter().find_map(|k| val.get(k)?.as_array()));
     let Some(items) = arr else {
         return raw.to_string();
     };
@@ -1238,6 +1256,8 @@ async fn render_codex_usage(db: &Db) -> AppResult<String> {
             (Some(g), "seven_day") => format!("{g} ({})", crate::i18n::pick("7 j", "7 d")),
             (None, "five_hour") => crate::i18n::pick("Fenêtre 5 h", "5-hour window").to_string(),
             (None, "seven_day") => crate::i18n::pick("Fenêtre hebdomadaire", "Weekly window").to_string(),
+            (Some(g), "thirty_day") => format!("{g} ({})", crate::i18n::pick("30 j", "30 d")),
+            (None, "thirty_day") => crate::i18n::pick("Fenêtre 30 jours", "30-day window").to_string(),
             (Some(g), other) => format!("{g} ({other})"),
             (None, other) => other.to_string(),
         };

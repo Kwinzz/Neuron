@@ -56,19 +56,22 @@ fn toml_str(s: &str) -> String {
     out
 }
 
+/// What a turn may touch, from the chat's permission mode.
+fn sandbox_args(spec: &SessionSpec) -> Vec<String> {
+    // Cross-device workspace: keep the AI host strictly read-only so Codex never modifies local files.
+    if spec.remote_mcp.is_some() || spec.permission_mode == "plan" {
+        return vec!["--sandbox".into(), "read-only".into()];
+    }
+    if spec.permission_mode == "bypassPermissions" {
+        return vec!["--dangerously-bypass-approvals-and-sandbox".into()];
+    }
+    vec!["--sandbox".into(), "workspace-write".into()]
+}
+
 /// Arguments for one turn.
 pub fn turn_args(spec: &SessionSpec, thread: Option<&str>, turn: &crate::agents::UserTurn) -> Vec<String> {
     let mut args: Vec<String> = ["exec", "--json", "--skip-git-repo-check"].iter().map(|s| s.to_string()).collect();
-    if spec.remote_mcp.is_some() {
-        // Cross-device workspace: keep the AI host strictly read-only so Codex never modifies local files.
-        args.extend(["--sandbox".into(), "read-only".into()]);
-    } else {
-        match spec.permission_mode.as_str() {
-            "plan" => args.extend(["--sandbox".into(), "read-only".into()]),
-            "bypassPermissions" => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
-            _ => args.extend(["--sandbox".into(), "workspace-write".into()]),
-        }
-    }
+    args.extend(sandbox_args(spec));
     if let Some(model) = spec.model.as_deref().filter(|m| !m.trim().is_empty()) {
         args.extend(["-m".into(), model.trim().into()]);
     }
@@ -130,7 +133,10 @@ pub fn turn_args(spec: &SessionSpec, thread: Option<&str>, turn: &crate::agents:
 
 /// `/review [instructions]` → `codex exec review` (uncommitted changes, or the given instructions via stdin `-`).
 pub fn review_args(spec: &SessionSpec, has_instructions: bool) -> Vec<String> {
-    let mut args: Vec<String> = ["exec", "review", "--json"].iter().map(|s| s.to_string()).collect();
+    // Options of `exec`, before `review`: without the sandbox, the user's config.toml would decide, even in Plan mode.
+    let mut args: Vec<String> = vec!["exec".into(), "--skip-git-repo-check".into()];
+    args.extend(sandbox_args(spec));
+    args.extend(["review".into(), "--json".into()]);
     if let Some(model) = spec.model.as_deref().filter(|m| !m.trim().is_empty()) {
         args.extend(["-m".into(), model.trim().into()]);
     }
@@ -377,7 +383,9 @@ mod tests {
         assert!(resumed.ends_with("resume th-1 -"));
         let bypass = turn_args(&spec("bypassPermissions"), None, &"x".into()).join(" ");
         let review = review_args(&spec("manual"), false).join(" ");
-        assert!(review.starts_with("exec review --json") && review.ends_with("--uncommitted"));
+        assert!(review.starts_with("exec --skip-git-repo-check --sandbox workspace-write review --json"));
+        assert!(review.ends_with("--uncommitted"));
+        assert!(review_args(&spec("plan"), false).join(" ").contains("--sandbox read-only review"));
         assert!(review_args(&spec("manual"), true).join(" ").ends_with(" -"));
         let img = crate::attachments::Attachment {
             id: "1".into(),

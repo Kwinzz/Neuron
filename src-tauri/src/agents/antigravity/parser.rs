@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use crate::agents::AdapterEvent;
+use crate::agents::antigravity::questions;
 use crate::agents::events::{DeltaChannel, PlanTaskStatus, SubagentStatus, ThreadStatus, TokenUsage};
 use crate::agents::task_plan::{PlanTaskDraft, TaskPlanOp, parse_status};
 
@@ -47,6 +48,10 @@ pub struct AcpParser {
     current_model: Option<String>,
     /// True when the chat is in Neuron's `bypassPermissions` mode (implemented via auto-approve on top of ACP `default`).
     bypass_mode: bool,
+    /// See [`Self::set_answers`].
+    answers: HashMap<String, Option<String>>,
+    /// See [`Self::turn_was_silent`].
+    shown_before: u64,
 }
 
 fn u(v: &Value, key: &str) -> u64 {
@@ -263,7 +268,14 @@ impl AcpParser {
             message_counts: HashMap::new(),
             current_model: None,
             bypass_mode: false,
+            answers: HashMap::new(),
+            shown_before: 0,
         }
+    }
+
+    /// The user's answers to a question tool (None: skipped), shown as its output — agy doesn't report them.
+    pub fn set_answers(&mut self, tool_id: String, answers: Option<String>) {
+        self.answers.insert(tool_id, answers);
     }
 
     pub fn set_current_model(&mut self, model: Option<String>) {
@@ -363,7 +375,11 @@ impl AcpParser {
             .cloned()
             .or_else(|| self.tool_inputs.get(tool_id).cloned())
             .unwrap_or(Value::Null);
-        let (name, input) = normalize_mcp_tool(&raw_name, &raw_input);
+        let (mut name, mut input) = normalize_mcp_tool(&raw_name, &raw_input);
+        if name == "ask_question" {
+            name = questions::TOOL_NAME.into();
+            input = questions::tool_input(&raw_input);
+        }
         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
 
         if self.started_tools.insert(tool_id.to_string()) {
@@ -460,8 +476,13 @@ impl AcpParser {
         }
 
         if matches!(status, "completed" | "failed") && self.finished_tools.insert(tool_id.to_string()) {
-            let is_error = status == "failed";
-            let final_output = extract_tool_output(update, is_error);
+            let mut is_error = status == "failed";
+            let mut final_output = extract_tool_output(update, is_error);
+            match self.answers.remove(tool_id) {
+                Some(Some(answers)) => final_output = answers,
+                Some(None) => is_error = true, // skipped: shown as such, like Claude Code's
+                None => {}
+            }
 
             if name == "update_steps" && !is_error {
                 let drafts: Vec<PlanTaskDraft> = input
@@ -544,6 +565,12 @@ impl AcpParser {
         self.subagents.drain(..).map(|sub| subagent_event(sub.id, status)).collect()
     }
 
+    /// Whether nothing was shown (text, thinking, tool) since the last call: asked once, at the end of each turn.
+    pub fn turn_was_silent(&mut self) -> bool {
+        let shown = self.block_seq + self.started_tools.len() as u64;
+        std::mem::replace(&mut self.shown_before, shown) == shown
+    }
+
     /// Processes the JSON-RPC response (`result` or `error`) to a `session/prompt` request.
     pub fn on_prompt_result(
         &mut self,
@@ -561,7 +588,7 @@ impl AcpParser {
             .iter()
             .filter(|id| {
                 !self.finished_tools.contains(*id)
-                    && self.tool_names.get(*id).map(String::as_str) == Some("ask_question")
+                    && self.tool_names.get(*id).map(String::as_str) == Some(questions::TOOL_NAME)
             })
             .cloned()
             .collect();

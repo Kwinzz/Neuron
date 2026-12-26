@@ -1,8 +1,11 @@
 //! Who speaks next in a group chat. Pure state machine: no I/O, no clock (see the tests for the rules).
 //!
 //! - A user message wakes the agents it is for (all, unless it mentions some) and resets the turn counters.
+//! - A user message for some of them takes nothing away from the others: what they were asked before stays due.
 //! - Once every agent asked has answered, each one gets the others' answers, once.
 //! - After that, an agent only takes a turn when it is mentioned, given a task, or still owns an unfinished task.
+//! - Who mentions colleagues reads their answers, once all of them are done.
+//! - What a participant reads during its turn (`neuron_group`) doesn't wake it again, unless a mention stays unanswered.
 //! - An agent out of turns waits: the group pauses when nobody else can go on.
 
 use crate::agents::events::AgentKind;
@@ -16,6 +19,8 @@ pub enum Wake {
     Task,
     /// The user resumes a paused, stopped or failed agent.
     Resume,
+    /// Continuous work: nothing left to do, it starts another round.
+    Round,
 }
 
 impl Wake {
@@ -25,6 +30,7 @@ impl Wake {
             Some(Wake::News) => 1,
             Some(Wake::Task) => 2,
             Some(Wake::Resume) => 3,
+            Some(Wake::Round) => 4,
         }
     }
 
@@ -33,9 +39,20 @@ impl Wake {
             1 => Some(Wake::News),
             2 => Some(Wake::Task),
             3 => Some(Wake::Resume),
+            4 => Some(Wake::Round),
             _ => None,
         }
     }
+}
+
+/// A colleague's mention, waiting for an answer.
+#[derive(Debug, Clone)]
+struct Owed {
+    asker: String,
+    /// Position of its message.
+    at: i64,
+    /// Only a message written after this one answers it.
+    after: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +62,8 @@ pub struct Member {
     pub agent: AgentKind,
     /// Last group message handed to it.
     pub seen: i64,
+    /// The same when its current turn started: what came later was read on the way.
+    handed: i64,
     /// The same before its current turn.
     seen_before: Option<i64>,
     /// Last group message written by someone else.
@@ -56,8 +75,16 @@ pub struct Member {
     pub benched: bool,
     /// Reads its message at the end of its turn: it finished the last task handed out by that one.
     reports_to: Option<String>,
-    /// Asked by the current user message.
+    /// Colleagues that mentioned it and wait for its answer.
+    owes: Vec<Owed>,
+    /// Colleagues that answered its mention since its last turn.
+    pub answered_by: Vec<String>,
+    /// Its last message in the group.
+    last_post: i64,
+    /// Asked by the current user message, or still answering an earlier one.
     asked: bool,
+    /// Position of the last user message for it.
+    asked_at: i64,
     /// Asked, and hasn't answered yet.
     answering: bool,
 }
@@ -69,6 +96,7 @@ impl Member {
             handle,
             agent,
             seen: 0,
+            handed: 0,
             seen_before: None,
             last_other: 0,
             turns: 0,
@@ -76,7 +104,11 @@ impl Member {
             running: false,
             benched: false,
             reports_to: None,
+            owes: Vec::new(),
+            answered_by: Vec::new(),
+            last_post: 0,
             asked: false,
+            asked_at: 0,
             answering: false,
         }
     }
@@ -137,17 +169,33 @@ impl Schedule {
 
     /// A message of the user at `seq`, for `targets` (empty: everyone).
     pub fn user_message(&mut self, seq: i64, targets: &[String]) {
-        self.held = false;
+        let held = std::mem::replace(&mut self.held, false);
         self.round_seq = seq;
         for m in &mut self.members {
             m.last_other = seq;
             m.turns = 0;
             m.benched = false;
+            if !held && !targets.is_empty() && !targets.contains(&m.id) {
+                // Not for it: it still has to read what it was asked meanwhile, by the user or a colleague.
+                let due = (m.answering && m.asked_at > m.seen)
+                    || m.owes.iter().any(|o| o.at > m.seen)
+                    || !m.answered_by.is_empty();
+                m.wake = m.wake.filter(|w| due || *w == Wake::Task);
+                m.asked = m.answering;
+                continue;
+            }
+            // Whoever isn't answering a colleague right now turns to the user's message.
+            let (running, seen) = (m.running, m.seen);
+            m.owes.retain(|o| running && o.at <= seen);
+            m.answered_by.clear();
             m.asked = targets.is_empty() || targets.contains(&m.id);
             m.answering = m.asked;
+            if m.asked {
+                m.asked_at = seq;
+            }
             m.wake = m.asked.then_some(Wake::News);
         }
-        self.shared = self.members.iter().filter(|m| m.asked).count() < 2;
+        self.shared = self.members.iter().filter(|m| m.asked_at == seq).count() < 2;
     }
 
     /// A message of a participant (`None`: Neuron itself), waking those it mentions.
@@ -156,7 +204,13 @@ impl Schedule {
             m.last_other = seq;
             if mentions.contains(&m.id) {
                 m.wake = m.wake.or(Some(Wake::News));
+                if let Some(author) = author {
+                    m.owes.push(Owed { asker: author.to_string(), at: seq, after: seq });
+                }
             }
+        }
+        if let Some(m) = author.and_then(|id| self.member_mut(id)) {
+            m.last_post = seq;
         }
     }
 
@@ -180,7 +234,28 @@ impl Schedule {
             m.running = true;
             m.turns += 1;
             m.wake = None;
+            m.answered_by.clear();
             m.seen_before = Some(std::mem::replace(&mut m.seen, latest));
+            m.handed = latest;
+        }
+    }
+
+    /// It read every message up to `latest` during its turn.
+    pub fn caught_up(&mut self, id: &str, latest: i64) {
+        if let Some(m) = self.member_mut(id).filter(|m| m.running && latest > m.seen) {
+            // What it wrote before reading a mention doesn't answer it.
+            for o in m.owes.iter_mut().filter(|o| o.at > m.seen) {
+                o.after = o.after.max(m.last_post);
+            }
+            m.seen = latest;
+            m.answered_by.clear();
+        }
+    }
+
+    /// `busy`: participants with an unfinished task. The others have nothing to be reminded of.
+    pub fn tasks_left(&mut self, busy: &[String]) {
+        for m in self.members.iter_mut().filter(|m| m.wake == Some(Wake::Task) && !busy.contains(&m.id)) {
+            m.wake = m.has_news().then_some(Wake::News);
         }
     }
 
@@ -201,18 +276,48 @@ impl Schedule {
     }
 
     pub fn ended(&mut self, id: &str, end: TurnEnd) {
-        let round = self.round_seq;
         let mut boss = None;
+        let mut answered = Vec::new();
         if let Some(m) = self.member_mut(id) {
             boss = m.reports_to.take();
             m.running = false;
             // The end of a turn started before the user's message answers something else.
-            if end != TurnEnd::Answered || m.seen >= round {
-                m.answering = false;
-            }
-            if end != TurnEnd::Answered {
+            // `handed` too: what a failed turn was handed counts as unread again.
+            let asked_since = m.answering && m.asked_at > m.seen.max(m.handed);
+            m.answering = asked_since;
+            if end != TurnEnd::Answered && asked_since {
+                // The user wrote after stopping it (or before it failed): it takes that turn.
+            } else if end != TurnEnd::Answered {
                 m.benched = true;
                 m.wake = None;
+            } else {
+                // A mention posted during the turn is for the next one; « nothing to add » answers nobody.
+                let (seen, last_post) = (m.seen, m.last_post);
+                let (read, mut later): (Vec<_>, Vec<_>) = m.owes.drain(..).partition(|o| o.at <= seen);
+                for o in read {
+                    if last_post > o.after {
+                        answered.push(o.asker);
+                    } else if o.at > m.handed {
+                        // Read on the way and left unanswered: handed to it again, once.
+                        m.seen = m.seen.min(o.at - 1);
+                        m.wake = m.wake.or(Some(Wake::News));
+                        later.push(o);
+                    }
+                }
+                m.owes = later;
+            }
+        }
+        for asker in answered {
+            if let Some(m) = self.member_mut(&asker).filter(|m| !m.answered_by.iter().any(|a| a == id)) {
+                m.answered_by.push(id.to_string());
+            }
+        }
+        // Several colleagues mentioned at once: their answers are read together (a failed one isn't waited for).
+        let awaited: Vec<String> =
+            self.members.iter().filter(|m| !m.benched).flat_map(|m| m.owes.iter().map(|o| o.asker.clone())).collect();
+        if !self.held {
+            for m in self.members.iter_mut().filter(|m| !m.answered_by.is_empty() && !awaited.contains(&m.id)) {
+                m.wake = m.wake.or(Some(Wake::News));
             }
         }
         if let Some(m) = boss.filter(|_| !self.held).and_then(|b| self.member_mut(&b)) {
@@ -232,7 +337,24 @@ impl Schedule {
         for m in &mut self.members {
             m.wake = None;
             m.answering = false;
+            m.owes.clear();
+            m.answered_by.clear();
         }
+    }
+
+    /// Continuous work: the first participant able to work starts another round. `false`: none is.
+    pub fn new_round(&mut self) -> bool {
+        for m in &mut self.members {
+            m.turns = 0;
+        }
+        let Some(lead) = self.members.iter_mut().find(|m| !m.benched) else { return false };
+        lead.wake = Some(Wake::Round);
+        true
+    }
+
+    /// Position to save for a participant: an interrupted turn is handed its messages again after a restart.
+    pub fn saved_seen(m: &Member) -> i64 {
+        if m.running { m.seen_before.unwrap_or(m.seen) } else { m.seen }
     }
 
     /// The user resumes the group, or only `id`.
@@ -255,6 +377,13 @@ impl Schedule {
             } else if m.has_news() {
                 m.wake = m.wake.or(Some(Wake::News));
             }
+            // Stopped before it said anything: its CLI may not have kept what it was handed.
+            if m.benched
+                && m.last_post <= m.handed
+                && let Some(before) = m.seen_before.take()
+            {
+                m.seen = m.seen.min(before);
+            }
             m.benched = false;
         }
     }
@@ -267,6 +396,7 @@ impl Schedule {
         for m in &mut self.members {
             if m.benched || (m.wake == Some(Wake::News) && !m.has_news()) {
                 m.wake = None;
+                m.answered_by.clear();
             }
         }
         if self.running() == 0 && self.members.iter().all(|m| m.wake.is_none()) {
@@ -456,6 +586,154 @@ mod tests {
         assert_eq!(s.next(&[]), Step::Working);
         s.ended("b", TurnEnd::Answered);
         assert_eq!(started(s.next(&[])), ["a"]);
+    }
+
+    #[test]
+    fn who_mentions_a_colleague_reads_its_answer() {
+        let mut s = trio(0);
+        s.user_message(1, &["a".into()]);
+        go(&mut s, 1);
+        s.post(2, Some("a"), &["b".into()]);
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(go(&mut s, 2), ["b"]);
+        s.post(3, Some("b"), &[]);
+        assert_eq!(s.next(&[]), Step::Working, "not before the end of its turn");
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(s.member("a").unwrap().answered_by, ["b"]);
+        assert_eq!(go(&mut s, 3), ["a"]);
+        // The conclusion mentions nobody: over.
+        s.post(4, Some("a"), &[]);
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn answers_of_several_colleagues_are_read_together() {
+        for last in [TurnEnd::Answered, TurnEnd::Failed] {
+            let mut s = trio(0);
+            s.user_message(1, &["a".into()]);
+            go(&mut s, 1);
+            s.post(2, Some("a"), &["b".into(), "c".into()]);
+            s.ended("a", TurnEnd::Answered);
+            assert_eq!(go(&mut s, 2), ["b", "c"]);
+            s.post(3, Some("b"), &[]);
+            s.ended("b", TurnEnd::Answered);
+            assert_eq!(s.next(&[]), Step::Working);
+            s.ended("c", last);
+            assert_eq!(go(&mut s, 3), ["a"], "even if the last one passes or fails");
+        }
+    }
+
+    #[test]
+    fn a_message_for_one_agent_does_not_cancel_what_another_was_asked() {
+        let mut s = trio(0);
+        s.user_message(1, &[]);
+        go(&mut s, 1);
+        s.user_message(2, &["b".into()]);
+        s.user_message(3, &["c".into()]);
+        for id in ["a", "b", "c"] {
+            s.ended(id, TurnEnd::Answered);
+        }
+        assert_eq!(go(&mut s, 3), ["b", "c"]);
+        // The same for a colleague's mention.
+        s.post(4, Some("b"), &["c".into()]);
+        s.user_message(5, &["a".into()]);
+        assert_eq!(go(&mut s, 5), ["a"]);
+        s.ended("c", TurnEnd::Answered);
+        assert_eq!(go(&mut s, 5), ["c"]);
+    }
+
+    #[test]
+    fn a_message_written_right_after_a_stop_is_answered() {
+        for end in [TurnEnd::Stopped, TurnEnd::Failed] {
+            let mut s = trio(0);
+            s.user_message(1, &[]);
+            go(&mut s, 1);
+            s.stop_all();
+            s.user_message(2, &[]);
+            assert_eq!(s.next(&[]), Step::Working, "still stopping");
+            for id in ["a", "b", "c"] {
+                s.ended(id, end);
+            }
+            assert_eq!(go(&mut s, 2), ["a", "b", "c"]);
+        }
+    }
+
+    #[test]
+    fn a_turn_that_failed_at_once_does_not_hold_the_others() {
+        let mut s = trio(0);
+        s.user_message(1, &[]);
+        go(&mut s, 1);
+        s.unread("a");
+        s.ended("a", TurnEnd::Failed);
+        assert!(s.member("a").unwrap().benched);
+        for (seq, id) in [(2, "b"), (3, "c")] {
+            s.post(seq, Some(id), &[]);
+            s.ended(id, TurnEnd::Answered);
+        }
+        assert_eq!(go(&mut s, 3), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_message_for_one_agent_lets_the_others_finish_their_answer() {
+        let mut s = trio(0);
+        s.user_message(1, &["a".into()]);
+        go(&mut s, 1);
+        s.user_message(2, &["b".into()]);
+        go(&mut s, 2);
+        s.ended("a", TurnEnd::Answered);
+        s.ended("b", TurnEnd::Answered);
+        assert!(s.members.iter().all(|m| !m.answering));
+    }
+
+    /// `a` gave work to `b`, already at work on the same user message.
+    fn mentioned_while_working() -> Schedule {
+        let mut s = trio(0);
+        s.user_message(1, &["a".into(), "b".into()]);
+        go(&mut s, 1);
+        s.assigned("b");
+        s.post(2, Some("a"), &["b".into()]);
+        s
+    }
+
+    #[test]
+    fn a_mention_read_and_answered_during_the_turn_does_not_wake_again() {
+        let mut s = mentioned_while_working();
+        s.caught_up("b", 2);
+        s.tasks_left(&[]);
+        s.post(3, Some("b"), &[]);
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Working);
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(go(&mut s, 3), ["a"], "who asked reads the answer, b has nothing left to do");
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn a_mention_read_but_left_unanswered_is_handed_again_once() {
+        let mut s = mentioned_while_working();
+        // Written before reading the mention: not an answer to it.
+        s.post(3, Some("b"), &[]);
+        s.caught_up("b", 3);
+        s.tasks_left(&[]);
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(s.member("b").unwrap().seen, 1);
+        assert_eq!(go(&mut s, 3), ["b"]);
+        s.ended("b", TurnEnd::Answered);
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(go(&mut s, 3), ["a"]);
+        s.ended("a", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn a_mention_not_read_yet_still_wakes_after_the_task_is_done() {
+        let mut s = mentioned_while_working();
+        s.tasks_left(&[]);
+        s.post(3, Some("b"), &[]);
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(go(&mut s, 3), ["b"]);
     }
 
     #[test]

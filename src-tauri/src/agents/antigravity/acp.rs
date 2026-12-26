@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use crate::agents::antigravity::parser::{
     AcpParser, concrete_model_from_config_options, format_rpc_error, normalize_mcp_tool,
 };
+use crate::agents::antigravity::questions::{self, Form};
 use crate::agents::antigravity::{
     MIN_ACP_VERSION, acp_args, acp_mode, auto_permission_decision, build_mcp_servers, build_prompt_blocks,
     build_system_prompt, check_acp_version, split_model_effort,
@@ -32,10 +33,29 @@ const CLOSE_GRACE: Duration = Duration::from_millis(400);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
+/// A request of agy's that waits for the user.
 #[derive(Debug, Clone)]
-struct PendingPermission {
-    rpc_id: Value,
-    options: Vec<Value>,
+enum Pending {
+    Permission { rpc_id: Value, options: Vec<Value> },
+    Question { rpc_id: Value, form: Form, tool_call_id: Option<String> },
+}
+
+impl Pending {
+    /// Answer when nobody will: the turn is being stopped.
+    fn cancel(self) -> Value {
+        match self {
+            Pending::Permission { rpc_id, options } => permission_reply(rpc_id, &options, false),
+            Pending::Question { rpc_id, .. } => elicitation_reply(rpc_id, "cancel", None),
+        }
+    }
+}
+
+fn elicitation_reply(rpc_id: Value, action: &str, content: Option<Value>) -> Value {
+    let mut result = json!({ "action": action });
+    if let Some(content) = content {
+        result["content"] = content;
+    }
+    json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result })
 }
 
 enum Phase {
@@ -47,6 +67,20 @@ enum Phase {
 struct ActivePrompt {
     req_id: u64,
     started_at: Instant,
+    /// Native slash command (`/compact`): agy may end the turn without a word.
+    command: Option<String>,
+}
+
+impl ActivePrompt {
+    fn new(req_id: u64, turn: &UserTurn) -> Self {
+        Self { req_id, started_at: Instant::now(), command: slash_name(&turn.text) }
+    }
+}
+
+/// `compact` for « /compact now » ; None for a message or a path.
+fn slash_name(text: &str) -> Option<String> {
+    let name = text.trim().strip_prefix('/')?.split_whitespace().next()?;
+    name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).then(|| name.to_string())
 }
 
 /// Spawn one `agy acp --stdio` process and return a [`SessionHandle`] wired to its JSON-RPC event loop.
@@ -192,7 +226,7 @@ async fn run_loop(
 
     let mut pending_prompts: VecDeque<UserTurn> = VecDeque::new();
     let mut active_prompt: Option<ActivePrompt> = None;
-    let mut pending_perms: HashMap<String, PendingPermission> = HashMap::new();
+    let mut pending_perms: HashMap<String, Pending> = HashMap::new();
     let mut config_req_ids: Vec<u64> = Vec::new();
     let mut shutdown_requested = false;
     let mut startup_error_emitted = false;
@@ -208,6 +242,7 @@ async fn run_loop(
             "clientCapabilities": {
                 "fs": { "readTextFile": false, "writeTextFile": false },
                 "terminal": false,
+                "elicitation": { "form": {} },
             },
             "clientInfo": {
                 "name": "Neuron",
@@ -307,7 +342,7 @@ async fn run_loop(
                             let description = permission_description(tool_call, &tool_name);
                             let tool_use_id =
                                 tool_call.get("toolCallId").and_then(Value::as_str).map(str::to_string);
-                            pending_perms.insert(request_id.clone(), PendingPermission { rpc_id, options });
+                            pending_perms.insert(request_id.clone(), Pending::Permission { rpc_id, options });
                             if ev_tx
                                 .send(AdapterEvent::PermissionRequest {
                                     request_id,
@@ -318,6 +353,28 @@ async fn run_loop(
                                 })
                                 .is_err()
                             {
+                                break 'main;
+                            }
+                        }
+                    } else if method == "elicitation/create" {
+                        let Some(form) = Form::parse(params) else {
+                            let _ = write_json(&mut stdin, &elicitation_reply(rpc_id, "decline", None)).await;
+                            continue;
+                        };
+                        let mut events = Vec::new();
+                        parser.flush_open_block(&mut events);
+                        let request_id = format!("acp-ask-{}", uuid::Uuid::new_v4().simple());
+                        let tool_call_id = params.get("toolCallId").and_then(Value::as_str).map(str::to_string);
+                        events.push(AdapterEvent::PermissionRequest {
+                            request_id: request_id.clone(),
+                            tool_name: questions::TOOL_NAME.into(),
+                            description: String::new(),
+                            input: form.input(),
+                            tool_use_id: tool_call_id.clone(),
+                        });
+                        pending_perms.insert(request_id, Pending::Question { rpc_id, form, tool_call_id });
+                        for ev in events {
+                            if ev_tx.send(ev).is_err() {
                                 break 'main;
                             }
                         }
@@ -531,7 +588,7 @@ async fn run_loop(
                                 }
                             });
                             if write_json(&mut stdin, &prompt_req).await {
-                                active_prompt = Some(ActivePrompt { req_id: pid_req, started_at: Instant::now() });
+                                active_prompt = Some(ActivePrompt::new(pid_req, &turn));
                             } else {
                                 break 'main;
                             }
@@ -548,10 +605,16 @@ async fn run_loop(
                                 parser.set_current_model(Some(model.clone()));
                                 let _ = ev_tx.send(AdapterEvent::ModelChanged(model));
                             }
-                        } else if let Some(started) =
-                            active_prompt.take_if(|p| p.req_id == resp_id).map(|p| p.started_at)
-                        {
-                            let duration_ms = i64::try_from(started.elapsed().as_millis()).ok();
+                        } else if let Some(prompt) = active_prompt.take_if(|p| p.req_id == resp_id) {
+                            let duration_ms = i64::try_from(prompt.started_at.elapsed().as_millis()).ok();
+                            let silent = parser.turn_was_silent();
+                            // `/compact`: agy does it and says nothing, the chat would look as if it had ignored it.
+                            if let Some(name) = prompt.command.filter(|_| silent)
+                                && result.and_then(|r| r.get("stopReason")).and_then(Value::as_str) == Some("end_turn")
+                            {
+                                let item_id = format!("cmd-{name}-{}", uuid::Uuid::new_v4().simple());
+                                let _ = ev_tx.send(AdapterEvent::CommandOutput { item_id, name, text: String::new() });
+                            }
                             // Clear any stale unanswered permissions when the turn finishes.
                             pending_perms.clear();
                             for ev in parser.on_prompt_result(result, error, duration_ms) {
@@ -571,7 +634,7 @@ async fn run_loop(
                                     }
                                 });
                                 if write_json(&mut stdin, &prompt_req).await {
-                                    active_prompt = Some(ActivePrompt { req_id: pid_req, started_at: Instant::now() });
+                                    active_prompt = Some(ActivePrompt::new(pid_req, &next_turn));
                                 } else {
                                     break 'main;
                                 }
@@ -601,7 +664,7 @@ async fn run_loop(
                                     }
                                 });
                                 if write_json(&mut stdin, &prompt_req).await {
-                                    active_prompt = Some(ActivePrompt { req_id: pid_req, started_at: Instant::now() });
+                                    active_prompt = Some(ActivePrompt::new(pid_req, &turn));
                                 } else {
                                     break 'main;
                                 }
@@ -609,11 +672,24 @@ async fn run_loop(
                             _ => pending_prompts.push_back(turn),
                         }
                     }
-                    SessionCommand::Permission(PermissionDecision { request_id, allow, .. }) => {
-                        if let Some(pending) = pending_perms.remove(&request_id) {
-                            let reply = permission_reply(pending.rpc_id, &pending.options, allow);
-                            let _ = write_json(&mut stdin, &reply).await;
-                        }
+                    SessionCommand::Permission(PermissionDecision { request_id, allow, input, .. }) => {
+                        let reply = match pending_perms.remove(&request_id) {
+                            Some(Pending::Permission { rpc_id, options }) => permission_reply(rpc_id, &options, allow),
+                            Some(Pending::Question { rpc_id, form, tool_call_id }) => {
+                                let answers: Option<HashMap<String, String>> = allow
+                                    .then(|| input.get("answers").cloned().unwrap_or_default())
+                                    .and_then(|a| serde_json::from_value(a).ok());
+                                if let Some(id) = tool_call_id {
+                                    parser.set_answers(id, answers.as_ref().map(|a| form.summary(a)));
+                                }
+                                match answers {
+                                    Some(a) => elicitation_reply(rpc_id, "accept", Some(form.content(&a))),
+                                    None => elicitation_reply(rpc_id, "decline", None),
+                                }
+                            }
+                            None => continue,
+                        };
+                        let _ = write_json(&mut stdin, &reply).await;
                     }
                     SessionCommand::SetMode(mode) => {
                         permission_mode = mode;
@@ -671,8 +747,7 @@ async fn run_loop(
                         pending_prompts.clear();
                         // Reject any pending permissions first so `agy acp` isn't blocked waiting for an answer.
                         for (_, pending) in pending_perms.drain() {
-                            let reply = permission_reply(pending.rpc_id, &pending.options, false);
-                            let _ = write_json(&mut stdin, &reply).await;
+                            let _ = write_json(&mut stdin, &pending.cancel()).await;
                         }
                         if let Phase::Ready { session_id, .. } = &phase {
                             let cancel = json!({

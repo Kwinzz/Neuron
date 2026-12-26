@@ -125,6 +125,9 @@ pub struct GroupTask {
 pub struct GroupState {
     pub phase: GroupPhase,
     pub max_turns: u32,
+    /// Continuous work: a new round starts whenever there is nothing left to do, until then (Unix ms).
+    #[ts(type = "number | null")]
+    pub work_until: Option<i64>,
     /// In order; the first one coordinates.
     pub members: Vec<GroupMember>,
     pub tasks: Vec<GroupTask>,
@@ -212,12 +215,12 @@ pub fn tasks(conn: &Connection, group_id: &str) -> AppResult<Vec<GroupTask>> {
 }
 
 pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>> {
-    let head: Option<(String, u32)> = conn
-        .query_row("SELECT phase, max_turns FROM group_chats WHERE thread_id = ?1", [group_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+    let head: Option<(String, u32, Option<i64>)> = conn
+        .query_row("SELECT phase, max_turns, work_until FROM group_chats WHERE thread_id = ?1", [group_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .optional()?;
-    let Some((phase, max_turns)) = head else { return Ok(None) };
+    let Some((phase, max_turns, work_until)) = head else { return Ok(None) };
     let mut stmt = conn.prepare_cached(
         "SELECT m.thread_id, m.handle, t.agent, t.model, t.effort, t.status, m.turns
          FROM group_members m JOIN threads t ON t.id = m.thread_id
@@ -236,7 +239,13 @@ pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>>
             })
         })?
         .collect::<Result<_, _>>()?;
-    Ok(Some(GroupState { phase: GroupPhase::parse(&phase), max_turns, members, tasks: tasks(conn, group_id)? }))
+    Ok(Some(GroupState {
+        phase: GroupPhase::parse(&phase),
+        max_turns,
+        work_until,
+        members,
+        tasks: tasks(conn, group_id)?,
+    }))
 }
 
 /// Fills `group` on the group chats of a list; their tokens and cost are their participants'.
@@ -310,6 +319,18 @@ pub fn save_head(conn: &Connection, group_id: &str, phase: GroupPhase, round_seq
 
 pub fn set_max_turns(conn: &Connection, group_id: &str, max_turns: u32) -> AppResult<()> {
     conn.execute("UPDATE group_chats SET max_turns = ?2 WHERE thread_id = ?1", params![group_id, max_turns])?;
+    Ok(())
+}
+
+pub fn work_until(conn: &Connection, group_id: &str) -> AppResult<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT work_until FROM group_chats WHERE thread_id = ?1", [group_id], |r| r.get(0))
+        .optional()?
+        .flatten())
+}
+
+pub fn set_work_until(conn: &Connection, group_id: &str, until: Option<i64>) -> AppResult<()> {
+    conn.execute("UPDATE group_chats SET work_until = ?2 WHERE thread_id = ?1", params![group_id, until])?;
     Ok(())
 }
 

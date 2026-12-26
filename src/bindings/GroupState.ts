@@ -8,6 +8,10 @@ import type { GroupTask } from "./GroupTask";
  */
 export type GroupState = { phase: GroupPhase, maxTurns: number, 
 /**
+ * Continuous work: a new round starts whenever there is nothing left to do, until then (Unix ms).
+ */
+workUntil: number | null, 
+/**
  * In order; the first one coordinates.
  */
 members: Array<GroupMember>, tasks: Array<GroupTask>, };

@@ -182,11 +182,32 @@ pub fn extract_image_paths_from_text(text: &str) -> Vec<String> {
     found
 }
 
+/// A Windows network path (`\\server\share`) outside the chat's folder. Images cited by an agent are looked up without
+/// a click, and merely looking there signs in to the server with the user's Windows account (NTLM hash leak): a text
+/// the agent read somewhere must not be able to cause that.
+fn is_foreign_share(path: &str, cwd: Option<&Path>) -> bool {
+    let flat = path.trim().replace('/', "\\").to_ascii_lowercase();
+    if !cfg!(windows) || !flat.starts_with("\\\\") {
+        return false;
+    }
+    // `\\?\C:\…`: a local disk, as Rust writes canonical paths.
+    let local = flat.strip_prefix("\\\\?\\").is_some_and(|rest| rest.as_bytes().get(1) == Some(&b':'));
+    let inside = cwd.is_some_and(|dir| {
+        let dir = dir.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+        let dir = dir.trim_end_matches('\\');
+        dir.starts_with("\\\\") && !flat.contains("..") && flat.starts_with(&format!("{dir}\\"))
+    });
+    !local && !inside
+}
+
 /// Canonical paths of existing displayable image files cited by the AI in `texts` (assistant messages of a thread).
 pub fn cited_image_paths(texts: &[String], cwd: Option<&Path>) -> HashSet<PathBuf> {
     let mut cited = HashSet::new();
     for text in texts {
         for raw in extract_image_paths_from_text(text) {
+            if is_foreign_share(&raw, cwd) {
+                continue;
+            }
             let mut full = PathBuf::from(&raw);
             if full.is_relative() {
                 let Some(dir) = cwd else { continue };
@@ -214,6 +235,9 @@ pub fn local_image_for_remote(path: &str, cwd: Option<&Path>, cited: &HashSet<Pa
         return None;
     }
     let decoded = decode_percent(raw);
+    if is_foreign_share(&decoded, cwd) {
+        return None;
+    }
     let mut full = PathBuf::from(decoded);
     if full.is_relative() {
         full = cwd?.join(full);
@@ -243,6 +267,9 @@ pub fn local_image_checked(path: &str, cwd: Option<&Path>, confined: bool) -> Op
         return None;
     }
     let decoded = decode_percent(raw);
+    if is_foreign_share(&decoded, cwd) {
+        return None;
+    }
     let mut full = PathBuf::from(decoded);
     if full.is_relative() {
         full = cwd?.join(full);
@@ -430,6 +457,10 @@ pub fn read_shared_with_cited(
     path: &str,
 ) -> AppResult<SharedFile> {
     let refused = || AppError::Invalid(crate::tr!("fichier non partagé : {path}", "file not shared: {path}"));
+    // Even checking that it exists would sign in to the server it names.
+    if is_foreign_share(path, cwd) {
+        return Err(refused());
+    }
     let full = Path::new(path).canonicalize().map_err(|_| refused())?;
     let name = full.file_name().and_then(|n| n.to_str()).ok_or_else(refused)?.to_string();
     let mime = mime_of(&name);
@@ -479,6 +510,23 @@ pub fn note(list: &[&Attachment]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn cited_images_never_reach_another_server() {
+        for path in
+            [r"\\evil.example\share\a.png", "//evil.example/share/a.png", r"\\?\UNC\evil\s\a.png", r"\\.\pipe\a.png"]
+        {
+            assert!(is_foreign_share(path, Some(Path::new(r"C:\work"))), "{path}");
+        }
+        let project = Some(Path::new(r"\\nas\projects\app"));
+        assert!(!is_foreign_share(r"\\NAS\projects\app\shot.png", project));
+        assert!(is_foreign_share(r"\\nas\projects\app\..\other\shot.png", project));
+        assert!(is_foreign_share(r"\\nas\projects\app-2\shot.png", project));
+        for path in [r"C:\a.png", r"\\?\C:\a.png", "shots/a.png", "/tmp/a.png"] {
+            assert!(!is_foreign_share(path, None), "{path}");
+        }
+    }
 
     #[test]
     fn import_paste_validate() {

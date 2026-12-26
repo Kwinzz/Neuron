@@ -15,6 +15,8 @@ use crate::state::{AppPaths, AppState};
 /// What a scripted agent does with a message.
 enum Act {
     Say(String),
+    /// The same after a while, deaf to everything meanwhile.
+    Slow(String),
     Fail(&'static str),
     /// Works until it is stopped.
     Hang,
@@ -60,8 +62,12 @@ impl AgentAdapter for Fake {
                             list.push((kind, turn.text.clone()));
                             n
                         };
-                        match script(kind, &turn.text, before) {
-                            Act::Say(text) => {
+                        let act = script(kind, &turn.text, before);
+                        if matches!(act, Act::Slow(_)) {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
+                        match act {
+                            Act::Say(text) | Act::Slow(text) => {
                                 let item_id = uuid::Uuid::new_v4().to_string();
                                 let _ = tx.send(AdapterEvent::BlockCompleted {
                                     item_id,
@@ -243,6 +249,24 @@ async fn a_mention_asks_only_that_agent() {
     }
     let claude = b.received(AgentKind::ClaudeCode);
     assert!(claude[0].contains("ok codex") && claude[0].contains("tu en penses quoi"), "{}", claude[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mentioned_agent_answers_and_the_one_that_asked_concludes() {
+    let b = bench(|kind, _, before| {
+        Act::Say(match (kind, before) {
+            (AgentKind::ClaudeCode, 0) => "@Antigravity ton avis ?".into(),
+            (AgentKind::ClaudeCode, _) => "je retiens ton idée".into(),
+            _ => "une idée".into(),
+        })
+    });
+    let id = b.create("@Claude fais une maquette").await;
+    b.until(&id, GroupPhase::Done).await;
+    let posts: Vec<String> = b.posts(&id).await.into_iter().map(|(_, text)| text).collect();
+    assert_eq!(posts, ["@Antigravity ton avis ?", "une idée", "je retiens ton idée"]);
+    let claude = b.received(AgentKind::ClaudeCode);
+    assert!(claude[1].contains("Réponse à ta demande : @Antigravity."), "{}", claude[1]);
+    assert_eq!(b.received(AgentKind::Antigravity).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -478,7 +502,7 @@ fn the_user_always_gets_an_answer_but_agents_may_pass_between_them() {
     let asked = message_for("Claude", &[message(false)], &[], Wake::News, (1, 6), None);
     assert!(!asked.contains("neuron: pass"), "{asked}");
     assert!(message_for("Claude", &[message(false)], &[], Wake::News, (2, 6), None).contains("neuron: pass"));
-    let called = message_for("Claude", &[message(false)], &[], Wake::News, (2, 0), Some("Codex"));
+    let called = message_for("Claude", &[message(false)], &[], Wake::News, (2, 0), Some(Caller::Asks("Codex")));
     assert!(called.contains("tour 2. @Codex s'adresse à toi"), "{called}");
     assert!(message_for("Claude", &[message(true)], &[], Wake::News, (1, 6), None).contains("neuron: pass"));
 }
@@ -511,4 +535,136 @@ async fn a_participant_takes_the_name_of_its_new_model() {
     let history = b.history(&id).await;
     let notices = history.iter().filter(|i| matches!(i, ChatItem::GroupNotice { .. })).count();
     assert_eq!(notices, 1, "{history:?}");
+}
+
+/// An ordinary chat, with the same scripted agents.
+async fn solo(b: &Bench, prompt: &str) -> String {
+    let input = cmd::NewThreadInput {
+        agent: AgentKind::Codex,
+        cwd: Some(b.dir.display().to_string()),
+        model: None,
+        effort: None,
+        permission_mode: None,
+        plan_auto_approve: false,
+        title: None,
+        project_id: None,
+        prompt: Some(prompt.into()),
+        attachments: Vec::new(),
+        workspace: None,
+    };
+    cmd::create_thread_inner(&b.state, input).await.unwrap().id
+}
+
+async fn answers(b: &Bench, id: &str) -> usize {
+    b.history(id).await.iter().filter(|i| matches!(i, ChatItem::Text { .. })).count()
+}
+
+async fn answered(b: &Bench, id: &str, n: usize) {
+    for _ in 0..500 {
+        if answers(b, id).await >= n && b.status(id).await == ThreadStatus::Done {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never {n} answers: {:?}", b.history(id).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_after_the_answer_changes_nothing_and_the_next_message_is_sent() {
+    let b = bench(|_, _, before| Act::Say(format!("réponse {before}")));
+    let id = solo(&b, "Bonjour").await;
+    answered(&b, &id, 1).await;
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    b.state.agents.send_prompt(&b.state, &id, "Encore", Vec::new(), None).await.unwrap();
+    answered(&b, &id, 2).await;
+    // Pressed on a chat at rest: still « done », nothing was cancelled.
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(b.status(&id).await, ThreadStatus::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_while_the_agent_is_stopping_is_not_lost() {
+    let b = bench(|_, _, before| if before == 0 { Act::Slow("tard".into()) } else { Act::Say("repris".into()) });
+    let id = solo(&b, "Longue tâche").await;
+    while b.received(AgentKind::Codex).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    b.state.agents.send_prompt(&b.state, &id, "Reprends", Vec::new(), None).await.unwrap();
+    answered(&b, &id, 2).await;
+    assert!(b.received(AgentKind::Codex)[1].starts_with("Reprends"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_is_not_done_while_messages_wait() {
+    let b = bench(|_, _, before| Act::Slow(format!("réponse {before}")));
+    let id = solo(&b, "Un").await;
+    while b.received(AgentKind::Codex).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    b.state.agents.send_prompt(&b.state, &id, "Deux", Vec::new(), None).await.unwrap();
+    loop {
+        let done = b.status(&id).await == ThreadStatus::Done;
+        if done {
+            assert_eq!(answers(&b, &id).await, 2);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continuous_work_starts_rounds_until_nobody_finds_anything_to_do() {
+    let b = bench(|_, text, _| Act::Say(if text.contains("Travail continu") { PASS } else { "fait" }.into()));
+    let id = b.create("@claude améliore le projet").await;
+    b.until(&id, GroupPhase::Done).await;
+    let before = b.received.lock().unwrap().len();
+    b.state.groups.work_until(&id, Some(now_ms() + 3_600_000)).await.unwrap();
+    for _ in 0..500 {
+        if b.group(&id).await.work_until.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let state = b.until(&id, GroupPhase::Done).await;
+    assert_eq!(state.work_until, None);
+    assert_eq!(b.received.lock().unwrap().len() - before, 2, "two rounds without work, then it ends");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_ends_continuous_work() {
+    let b = bench(|_, _, _| Act::Hang);
+    let id = b.create("Longue tâche").await;
+    b.until(&id, GroupPhase::Running).await;
+    b.state.groups.work_until(&id, Some(now_ms() + 3_600_000)).await.unwrap();
+    assert!(b.group(&id).await.work_until.is_some());
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    assert_eq!(b.until(&id, GroupPhase::Stopped).await.work_until, None);
+}
+
+#[test]
+fn the_board_keeps_unfinished_tasks_and_drops_old_finished_ones() {
+    let task = |n: u32, status| groups::GroupTask {
+        n,
+        title: format!("t{n}"),
+        owner: None,
+        owner_id: None,
+        status,
+        files: Vec::new(),
+        nudged: false,
+        given_by: None,
+    };
+    let mut tasks = vec![task(1, GroupTaskStatus::Open)];
+    tasks.extend((2..=9).map(|n| task(n, GroupTaskStatus::Done)));
+    let board = super::tool::board(&tasks);
+    assert!(board.contains("#1 t1") && !board.contains("#4 t4") && board.contains("#5 t5") && board.contains("#9 t9"));
+    assert_eq!(board.lines().count(), 1 + 1 + 5, "{board}");
+}
+
+#[test]
+fn a_note_in_the_pass_marker_is_kept() {
+    assert_eq!(pass_note("Vu.\n<!-- neuron: pass | note.txt créé -->"), "note.txt créé");
+    assert_eq!(pass_note("<!-- neuron: pass -->"), "");
+    assert_eq!(pass_note("<!-- neuron: ok | fini -->"), "");
 }

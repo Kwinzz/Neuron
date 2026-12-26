@@ -90,5 +90,9 @@ pub fn register(app: &AppHandle, data_dir: &Path) {
 
 /// Shows one notification (blocking: run it off the async runtime).
 pub fn show(app: &AppHandle, title: &str, body: &str, thread_id: Option<String>) -> AppResult<()> {
+    // Test chats run by the dozen in the dev version: they must not disturb whoever works next to it.
+    if crate::state::isolated_dev() && std::env::var_os("NEURON_DEV_NOTIFICATIONS").is_none() {
+        return Ok(());
+    }
     platform::show(app, title, body, thread_id)
 }

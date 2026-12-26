@@ -39,6 +39,9 @@ pub const MEMBERS: std::ops::RangeInclusive<usize> = 2..=4;
 const MAX_DELIVERED: u32 = 40;
 const MAX_MESSAGE_CHARS: usize = 16_000;
 
+/// Continuous work ends after that many rounds without any work.
+const MAX_IDLE_ROUNDS: u32 = 2;
+
 type Reply = oneshot::Sender<AppResult<()>>;
 
 enum Cmd {
@@ -65,6 +68,11 @@ enum Cmd {
         text: String,
         reply: Reply,
     },
+    /// What a participant hasn't read yet, handed to it during its turn.
+    CatchUp {
+        member: String,
+        reply: oneshot::Sender<AppResult<Vec<GroupMessage>>>,
+    },
     /// The task board changed; `assigned`: participant that was given a task; `report`: who finished the last task
     /// handed out by whom.
     Tasks {
@@ -82,6 +90,12 @@ enum Cmd {
         group: String,
         member: String,
         base: String,
+    },
+    /// Continuous work until then (Unix ms), or off.
+    WorkUntil {
+        group: String,
+        until: Option<i64>,
+        reply: Reply,
     },
     Continue {
         group: String,
@@ -157,7 +171,7 @@ impl Groups {
         (Self { tx, rx: Mutex::new(Some(rx)) }, tap)
     }
 
-    async fn ask(&self, make: impl FnOnce(Reply) -> Cmd) -> AppResult<()> {
+    async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<AppResult<T>>) -> Cmd) -> AppResult<T> {
         let (reply, answer) = oneshot::channel();
         let gone = || AppError::Other(crate::tr!("chat de groupe indisponible", "group chat unavailable"));
         self.tx.send(make(reply)).map_err(|_| gone())?;
@@ -186,6 +200,12 @@ impl Groups {
         self.ask(|reply| Cmd::Post { member, text, reply }).await
     }
 
+    /// Messages of the others a working participant hasn't read, from now on read.
+    pub async fn catch_up(&self, member: &str) -> AppResult<Vec<GroupMessage>> {
+        let member = member.to_string();
+        self.ask(|reply| Cmd::CatchUp { member, reply }).await
+    }
+
     /// Resumes a paused or stopped group, or one failed / stopped participant.
     pub async fn resume(&self, group: &str, member: Option<String>) -> AppResult<()> {
         let group = group.to_string();
@@ -195,6 +215,11 @@ impl Groups {
     pub async fn stop(&self, group: &str) -> AppResult<()> {
         let group = group.to_string();
         self.ask(|reply| Cmd::Stop { group, reply }).await
+    }
+
+    pub async fn work_until(&self, group: &str, until: Option<i64>) -> AppResult<()> {
+        let group = group.to_string();
+        self.ask(|reply| Cmd::WorkUntil { group, until, reply }).await
     }
 
     pub fn tasks_changed(&self, group: &str, assigned: Option<String>, report: Option<(String, String)>) {
@@ -265,6 +290,11 @@ struct Room {
     summary: Option<(TurnOutcome, String)>,
     /// File conflicts already reported: (participant, task).
     reported: HashSet<(String, u32)>,
+    work_until: Option<i64>,
+    /// Continuous work: a participant used a tool since the current round started.
+    worked: bool,
+    /// Rounds in a row without any work.
+    idle_rounds: u32,
 }
 
 struct Rooms {
@@ -301,6 +331,10 @@ impl Rooms {
                 let _ = reply.send(done);
                 if ok { self.advance(&group).await } else { Ok(()) }
             }
+            Cmd::CatchUp { member, reply } => {
+                let _ = reply.send(self.catch_up(&member).await);
+                Ok(())
+            }
             Cmd::Tasks { group, assigned, report } => {
                 let room = self.room(&group).await?;
                 if let Some(id) = assigned {
@@ -319,6 +353,20 @@ impl Rooms {
                 self.show(&group).await
             }
             Cmd::Rename { group, member, base } => self.rename(&group, &member, &base).await,
+            Cmd::WorkUntil { group, until, reply } => {
+                let done = self.set_work_until(&group, until).await;
+                let ok = done.is_ok();
+                let _ = reply.send(done);
+                if !ok {
+                    return Ok(());
+                }
+                let room = self.room(&group).await?;
+                (room.worked, room.idle_rounds) = (true, 0);
+                if until.is_some() && room.schedule.round_seq > 0 {
+                    room.schedule.held = false;
+                }
+                self.advance(&group).await
+            }
             Cmd::Continue { group, member, reply } => {
                 let done = match self.room(&group).await {
                     Ok(room) => {
@@ -373,8 +421,11 @@ impl Rooms {
     async fn room(&mut self, group: &str) -> AppResult<&mut Room> {
         if !self.open.contains_key(group) {
             let id = group.to_string();
-            let (head, rows) =
-                self.state.db.call(move |c| Ok((groups::head(c, &id)?, groups::member_rows(c, &id)?))).await?;
+            let (head, rows, work_until) = self
+                .state
+                .db
+                .call(move |c| Ok((groups::head(c, &id)?, groups::member_rows(c, &id)?, groups::work_until(c, &id)?)))
+                .await?;
             let (phase, max_turns, round_seq) = head
                 .ok_or_else(|| AppError::NotFound(crate::tr!("chat de groupe introuvable", "group chat not found")))?;
             let members = rows
@@ -396,6 +447,9 @@ impl Rooms {
                 approvals: HashMap::new(),
                 summary: None,
                 reported: HashSet::new(),
+                work_until,
+                worked: false,
+                idle_rounds: 0,
             };
             self.open.insert(group.to_string(), room);
         }
@@ -441,11 +495,18 @@ impl Rooms {
         let pass = is_pass(&output.text);
         let text = summary::strip_marker(&output.text).trim().to_string();
         let work = output.work.filter(|w| w.tools > 0);
+        if work.is_some() {
+            self.room(group).await?.worked = true;
+        }
         let files = work.as_ref().map_or(0, |w| w.files);
         let untouched = end == TurnEnd::Failed && text.is_empty() && work.is_none();
         // « Nothing to add » leaves no trace, unless files changed on the way.
         if (!text.is_empty() && !pass) || files > 0 || (end != TurnEnd::Answered && work.is_some()) {
-            let text = if pass { String::new() } else { text };
+            // Files changed without a word (already said with `post`): its summary rather than an empty message.
+            let text = [text, pass_note(&output.text), marker.summary.clone()]
+                .into_iter()
+                .find(|t| !t.is_empty())
+                .unwrap_or_default();
             self.publish(group, member, &text, work).await?;
             self.room(group).await?.summary = Some((marker.outcome, marker.summary));
         }
@@ -512,6 +573,28 @@ impl Rooms {
         room.schedule.user_message(seq, &targets);
         room.summary = None;
         Ok(())
+    }
+
+    async fn catch_up(&mut self, member: &str) -> AppResult<Vec<GroupMessage>> {
+        let group = self.group(member).await?.ok_or_else(not_a_member)?;
+        let room = self.room(&group).await?;
+        let Some(seen) = room.schedule.member(member).filter(|m| m.running).map(|m| m.seen) else {
+            return Ok(Vec::new());
+        };
+        let (gid, mid) = (group.clone(), member.to_string());
+        let (messages, latest) = self
+            .state
+            .db
+            .call(move |c| {
+                Ok((groups::messages_since(c, &gid, seen, Some(&mid), MAX_DELIVERED)?, chat::next_seq(c, &gid)? - 1))
+            })
+            .await?;
+        // Files only travel with a turn, and a cut list isn't everything: both wait for the next one.
+        if messages.len() >= MAX_DELIVERED as usize || messages.iter().any(|m| !m.attachments.is_empty()) {
+            return Ok(Vec::new());
+        }
+        self.room(&group).await?.schedule.caught_up(member, latest);
+        Ok(messages)
     }
 
     /// Adds a participant's message to the conversation.
@@ -609,7 +692,43 @@ impl Rooms {
         self.show(group).await
     }
 
+    async fn set_work_until(&mut self, group: &str, until: Option<i64>) -> AppResult<()> {
+        let id = group.to_string();
+        self.state.db.call(move |c| groups::set_work_until(c, &id, until)).await?;
+        self.room(group).await?.work_until = until;
+        Ok(())
+    }
+
+    /// Continuous work, and nothing left to do: another round, unless time is up or nobody finds anything to do.
+    async fn new_round(&mut self, group: &str) -> AppResult<bool> {
+        let room = self.room(group).await?;
+        let Some(until) = room.work_until.filter(|_| !room.schedule.held) else { return Ok(false) };
+        room.idle_rounds = if room.worked { 0 } else { room.idle_rounds + 1 };
+        room.worked = false;
+        let over = if now_ms() >= until {
+            crate::tr!("Travail continu terminé : l'heure est atteinte.", "Continuous work over: time is up.")
+        } else if room.idle_rounds >= MAX_IDLE_ROUNDS {
+            crate::tr!(
+                "Travail continu arrêté : les IA ne trouvent plus rien à faire.",
+                "Continuous work stopped: the AIs find nothing left to do."
+            )
+        } else if room.schedule.new_round() {
+            return Ok(true);
+        } else {
+            crate::tr!(
+                "Travail continu arrêté : aucune IA ne peut continuer.",
+                "Continuous work stopped: no AI can go on."
+            )
+        };
+        self.set_work_until(group, None).await?;
+        self.notice(group, GroupNoticeLevel::Info, None, &over).await?;
+        Ok(false)
+    }
+
     async fn stop(&mut self, group: &str) -> AppResult<()> {
+        if self.room(group).await?.work_until.is_some() {
+            self.set_work_until(group, None).await?;
+        }
         let room = self.room(group).await?;
         room.schedule.stop_all();
         let running: Vec<String> = room.schedule.members.iter().filter(|m| m.running).map(|m| m.id.clone()).collect();
@@ -621,17 +740,20 @@ impl Rooms {
 
     /// Lets whoever must speak next speak, then saves and shows the group.
     async fn advance(&mut self, group: &str) -> AppResult<()> {
-        let owners: Vec<String> = {
+        let (busy, owners): (Vec<String>, Vec<String>) = {
             let id = group.to_string();
-            let tasks = self.state.db.call(move |c| groups::tasks(c, &id)).await?;
-            tasks
-                .into_iter()
-                .filter(|t| t.status != GroupTaskStatus::Done && !t.nudged)
-                .filter_map(|t| t.owner_id)
-                .collect()
+            let mut tasks = self.state.db.call(move |c| groups::tasks(c, &id)).await?;
+            tasks.retain(|t| t.status != GroupTaskStatus::Done);
+            let busy = tasks.iter().filter_map(|t| t.owner_id.clone()).collect();
+            (busy, tasks.into_iter().filter(|t| !t.nudged).filter_map(|t| t.owner_id).collect())
         };
         let room = self.room(group).await?;
-        let step = room.schedule.next(&owners);
+        room.schedule.tasks_left(&busy);
+        let mut step = room.schedule.next(&owners);
+        if matches!(step, Step::Settled | Step::Paused) && self.new_round(group).await? {
+            step = self.room(group).await?.schedule.next(&owners);
+        }
+        let room = self.room(group).await?;
         let held = room.schedule.held;
         let before = room.phase;
         room.phase = match &step {
@@ -664,6 +786,9 @@ impl Rooms {
         let room = self.room(group).await?;
         let Some(m) = room.schedule.member(member) else { return Ok(()) };
         let (seen, turn, max) = (m.seen, m.turns + 1, room.schedule.max_turns);
+        let minutes = room.work_until.map_or(0, |until| (until - now_ms()).max(0) / 60_000 + 1);
+        let answered: Vec<String> =
+            m.answered_by.iter().map(|id| format!("@{}", groups_handle(&room.schedule, id))).collect();
         let (messages, latest, tasks, origin) = {
             let (gid, mid) = (group.to_string(), member.to_string());
             self.state
@@ -695,9 +820,13 @@ impl Rooms {
                     && t.owner_id.as_ref() == Some(&author.thread_id)
             });
             let called = reports || names::mentions(&m.text, &names).iter().any(|id| id == member);
-            called.then_some(author.handle.as_str())
+            called.then_some(Caller::Asks(author.handle.as_str()))
         });
-        let text = message_for(&handle, &messages, &tasks, wake, (turn, max), caller);
+        let caller = caller.or_else(|| (!answered.is_empty()).then(|| Caller::Answers(answered.join(", "))));
+        let mut text = message_for(&handle, &messages, &tasks, wake, (turn, max), caller);
+        if wake == Wake::Round {
+            text.push_str(&round_note(minutes));
+        }
         let mut paths = HashSet::new();
         let attachments: Vec<Attachment> =
             messages.into_iter().flat_map(|m| m.attachments).filter(|a| paths.insert(a.path.clone())).collect();
@@ -738,7 +867,14 @@ impl Rooms {
             .members
             .iter()
             // Interrupted by a restart: it will have to resume.
-            .map(|m| (m.id.clone(), m.seen, m.turns, Wake::to_db(if m.running { Some(Wake::Resume) } else { m.wake })))
+            .map(|m| {
+                (
+                    m.id.clone(),
+                    Schedule::saved_seen(m),
+                    m.turns,
+                    Wake::to_db(if m.running { Some(Wake::Resume) } else { m.wake }),
+                )
+            })
             .collect();
         let round = room.schedule.round_seq;
         let state = {
@@ -816,6 +952,15 @@ fn is_pass(text: &str) -> bool {
     })
 }
 
+/// What some agents write in the marker itself: `<!-- neuron: pass | note.txt created -->`.
+fn pass_note(text: &str) -> String {
+    if !is_pass(text) {
+        return String::new();
+    }
+    let body = text.rsplit("<!--").next().and_then(|last| last.split("-->").next()).unwrap_or_default();
+    body.split_once('|').map_or("", |(_, note)| note.trim()).to_string()
+}
+
 /// A message can't pretend to be several, or someone else's.
 fn defused(text: &str) -> String {
     let cut = match text.char_indices().nth(MAX_MESSAGE_CHARS) {
@@ -823,6 +968,21 @@ fn defused(text: &str) -> String {
         None => text.to_string(),
     };
     cut.replace("<message", "‹message").replace("</message", "‹/message")
+}
+
+/// A message as the agents read it.
+fn quoted(m: &GroupMessage) -> String {
+    let from = match (&m.author, m.notice) {
+        (_, true) => "Neuron",
+        (Some(a), _) => a.handle.as_str(),
+        (None, false) => crate::i18n::pick("Utilisateur", "User"),
+    };
+    let text = if m.text.trim().is_empty() && m.attachments.is_empty() {
+        crate::i18n::pick("(a terminé son tour sans commentaire)", "(ended its turn without a comment)").to_string()
+    } else {
+        defused(&m.text)
+    };
+    crate::tr!("<message de=\"{from}\">\n{text}\n</message>", "<message from=\"{from}\">\n{text}\n</message>")
 }
 
 fn task_line(t: &groups::GroupTask) -> String {
@@ -836,31 +996,28 @@ fn task_line(t: &groups::GroupTask) -> String {
     format!("#{} {} ({status}{owner}){files}", t.n, t.title)
 }
 
-/// What a participant receives for its turn. `caller`: the colleague that mentions it, or did what it asked.
+/// Why a colleague's message is for this participant.
+enum Caller<'a> {
+    /// It mentions it, or finished the tasks it gave.
+    Asks(&'a str),
+    /// These colleagues answered its mention.
+    Answers(String),
+}
+
+/// What a participant receives for its turn.
 fn message_for(
     handle: &str,
     messages: &[GroupMessage],
     tasks: &[groups::GroupTask],
     wake: Wake,
     (turn, max): (u32, u32),
-    caller: Option<&str>,
+    caller: Option<Caller>,
 ) -> String {
     let turn_of = if max == 0 { turn.to_string() } else { format!("{turn}/{max}") };
-    let mut out = String::new();
-    for m in messages {
-        let from = match (&m.author, m.notice) {
-            (_, true) => "Neuron".to_string(),
-            (Some(a), _) => a.handle.clone(),
-            (None, false) => crate::tr!("Utilisateur", "User"),
-        };
-        out.push_str(&crate::tr!(
-            "<message de=\"{from}\">\n{}\n</message>\n\n",
-            "<message from=\"{from}\">\n{}\n</message>\n\n",
-            defused(&m.text)
-        ));
-    }
+    let mut out: String = messages.iter().map(|m| quoted(m) + "\n\n").collect();
     if messages.is_empty() {
         out.push_str(match wake {
+            Wake::Round => "",
             Wake::Task => crate::i18n::pick(
                 "Le groupe est calme, mais il te reste une tâche ouverte : termine-la, ou rends-la.\n\n",
                 "The group is quiet, but you still have an unfinished task: finish it, or give it back.\n\n",
@@ -870,6 +1027,12 @@ fn message_for(
                 "The user resumes the group: carry on where you left off.\n\n",
             ),
         });
+    }
+    if wake == Wake::Resume && !messages.is_empty() {
+        out.push_str(crate::i18n::pick(
+            "Tu avais peut-être commencé avant d'être interrompu : ne refais pas ce qui est déjà fait.\n\n",
+            "You may have started before you were interrupted: don't redo what is already done.\n\n",
+        ));
     }
     let open: Vec<String> = tasks.iter().filter(|t| t.status != GroupTaskStatus::Done).map(task_line).collect();
     if !open.is_empty() {
@@ -882,13 +1045,22 @@ fn message_for(
             "(Chat de groupe — tu es {handle}, tour {turn_of}. L'utilisateur attend ta réponse.)",
             "(Group chat — you are {handle}, turn {turn_of}. The user expects your answer.)"
         )
-    } else if let Some(caller) = caller {
+    } else if let Some(Caller::Asks(caller)) = caller {
         // Told to pass, an agent would skip what a colleague asks.
         crate::tr!(
             "(Chat de groupe — tu es {handle}, tour {turn_of}. @{caller} s'adresse à toi : fais ce qui est demandé, ou \
              réponds. Seulement si rien n'est attendu de toi : `<!-- neuron: pass -->`.)",
             "(Group chat — you are {handle}, turn {turn_of}. @{caller} is talking to you: do what is asked, or answer. \
              Only if nothing is expected from you: `<!-- neuron: pass -->`.)"
+        )
+    } else if let Some(Caller::Answers(who)) = caller {
+        crate::tr!(
+            "(Chat de groupe — tu es {handle}, tour {turn_of}. Réponse à ta demande : {who}. Tiens-en compte : \
+             poursuis le travail, ou dis en bref à l'utilisateur ce que tu en retiens. Si ça ne change \
+             rien (accord, remerciement, accusé de réception) : `<!-- neuron: pass -->` seul.)",
+            "(Group chat — you are {handle}, turn {turn_of}. Answer to your request: {who}. Take it into account: \
+             carry on with the work, or briefly tell the user what you make of it. If it changes nothing \
+             (agreement, thanks, acknowledgement): `<!-- neuron: pass -->` alone.)"
         )
     } else {
         crate::tr!(
@@ -901,6 +1073,21 @@ fn message_for(
     out
 }
 
+/// Continuous work: what the participant that starts a round must do.
+fn round_note(minutes: i64) -> String {
+    crate::tr!(
+        "\n\n**Travail continu** : l'utilisateur veut que le groupe continue sans l'attendre, encore environ {minutes} \
+         min. Il n'y a plus rien en cours : lance un nouveau cycle sur son objectif (étape suivante, test, vérification, \
+         correction). Confie d'abord leur part aux autres avec `add_task` (ils démarrent aussitôt), puis fais la \
+         tienne en même temps. Reste dans ce qu'il a demandé, n'invente pas \
+         d'autre projet, et ne lui pose pas de question. Vraiment plus rien d'utile : `<!-- neuron: pass -->`.",
+        "\n\n**Continuous work**: the user wants the group to go on without them, for about {minutes} more min. Nothing \
+         is in progress: start another round on their goal (next step, test, check, fix). First give the others their \
+         part with `add_task` (they start at once), then do yours at the same time. Stay within what they asked, don't invent another project, and don't ask them anything. \
+         Really nothing useful left: `<!-- neuron: pass -->`."
+    )
+}
+
 /// Instructions of a participant, added to Neuron's introduction.
 pub fn intro(handle: &str, members: &[String]) -> String {
     let others = members.iter().filter(|m| *m != handle).map(|m| format!("@{m}")).collect::<Vec<_>>().join(", ");
@@ -908,9 +1095,13 @@ pub fn intro(handle: &str, members: &[String]) -> String {
     let role = if lead == handle {
         crate::tr!(
             "Tu es **coordinateur** : pour un travail à plusieurs, propose vite le découpage et crée les tâches \
-             (`add_task`, une par partie, avec `assignee` et `files`), puis vérifie l'ensemble à la fin.",
+             (`add_task`, une par partie, avec `assignee` et `files`), puis vérifie l'ensemble à la fin. \
+             **En parallèle, pas chacun son tour** : confie les parts des autres avant de commencer la tienne \
+             (ils démarrent aussitôt), garde-t'en une, et ne laisse personne attendre ta relecture.",
             "You are the **coordinator**: for shared work, quickly propose how to split it and create the tasks \
-             (`add_task`, one per part, with `assignee` and `files`), then check the whole at the end."
+             (`add_task`, one per part, with `assignee` and `files`), then check the whole at the end. \
+             **In parallel, not one after the other**: hand out the others' parts before starting yours (they start \
+             at once), keep one for yourself, and let nobody wait for your review."
         )
     } else {
         crate::tr!(
@@ -930,7 +1121,8 @@ pub fn intro(handle: &str, members: &[String]) -> String {
          travail, puis fait le bilan à l'utilisateur. Les autres sont ses exécutants : ils font ce qu'il demande sans débattre, puis le mentionnent avec leur résultat.\n\
          - Le dernier texte de ton tour est publié dans le chat, sous ton nom : fais court, sans répéter les autres.\n\
          - Un collègue ne te relit tout de suite que si tu le mentionnes (`@Nom`, `@tous`) ; ne le fais que s'il doit \
-         agir ou répondre. Rien d'utile à ajouter à ce que disent les autres agents : réponds seulement \
+         agir ou répondre. Celui qui t'a mentionné reçoit ta réponse d'office : inutile de le mentionner en \
+         retour. Rien d'utile à ajouter à ce que disent les autres agents : réponds seulement \
          `<!-- neuron: pass -->` ; jamais face à un message de l'utilisateur, il attend une réponse.\n\
          - Outil MCP `neuron_group` : `tasks`, `add_task`, `claim`, `complete`, `release`, `post` (message immédiat \
          sans finir ton tour), `read` (relire la conversation). Résultat déjà \
@@ -949,7 +1141,8 @@ pub fn intro(handle: &str, members: &[String]) -> String {
          without debating, then mention it with their result.\n\
          - The last text of your turn is posted in the chat under your name: keep it short, don't repeat others.\n\
          - A colleague only reads you right away if you mention them (`@Name`, `@all`); do it only when they must act \
-         or answer. Nothing useful to add to what the other agents say: only answer `<!-- neuron: pass -->`; never to a \
+         or answer. Whoever mentioned you gets your answer anyway: no need to mention them back. \
+         Nothing useful to add to what the other agents say: only answer `<!-- neuron: pass -->`; never to a \
          message of the user, who expects an answer.\n\
          - MCP tool `neuron_group`: `tasks`, `add_task`, `claim`, `complete`, `release`, `post` (message right now \
          without ending your turn), `read` (the conversation again). Result already posted \

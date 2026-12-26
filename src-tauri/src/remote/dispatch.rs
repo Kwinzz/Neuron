@@ -140,6 +140,7 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
         "paste_attachment"
         | "continue_group"
         | "set_group_turns"
+        | "set_group_work"
         | "stop_thread"
         | "rename_thread"
         | "restore_thread"
@@ -316,6 +317,7 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         "set_group_turns" => {
             json(groups::set_group_turns_inner(state, arg(a, "threadId")?, arg(a, "maxTurns")?).await?)
         }
+        "set_group_work" => json(groups::set_group_work_inner(state, arg(a, "threadId")?, arg(a, "minutes")?).await?),
         "get_group_work" => {
             json(groups::get_group_work_inner(state, arg(a, "memberId")?, arg(a, "fromSeq")?, arg(a, "toSeq")?).await?)
         }

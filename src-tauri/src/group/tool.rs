@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::db::groups;
+use crate::db::groups::{self, GroupTaskStatus};
 use crate::db::threads;
 use crate::error::{AppError, AppResult};
 use crate::group::names::{Named, mentions};
@@ -26,11 +26,46 @@ pub struct GroupToolInput {
     pub limit: Option<u32>,
 }
 
-fn board(tasks: &[groups::GroupTask]) -> String {
+/// Finished tasks still listed: the board comes with every answer of the tool, a long work would fill the agent's context.
+const DONE_SHOWN: usize = 5;
+
+/// Unfinished tasks and the last finished ones.
+pub(super) fn board(tasks: &[groups::GroupTask]) -> String {
     if tasks.is_empty() {
         return crate::tr!("Aucune tâche.", "No tasks.");
     }
-    tasks.iter().map(super::task_line).collect::<Vec<_>>().join("\n")
+    let done = tasks.iter().filter(|t| t.status == GroupTaskStatus::Done).count();
+    let mut hidden = done.saturating_sub(DONE_SHOWN);
+    let mut lines = Vec::new();
+    if hidden > 0 {
+        lines.push(crate::tr!("({hidden} tâches plus anciennes terminées)", "({hidden} older finished tasks)"));
+    }
+    for t in tasks {
+        if hidden > 0 && t.status == GroupTaskStatus::Done {
+            hidden -= 1;
+        } else {
+            lines.push(super::task_line(t));
+        }
+    }
+    lines.join("\n")
+}
+
+/// The result of an action, with what the others said meanwhile: no need of another turn to read it.
+async fn with_news(state: &Shared, caller: &str, text: String) -> String {
+    match state.groups.catch_up(caller).await {
+        Ok(news) if !news.is_empty() => {
+            let news = news.iter().map(super::quoted).collect::<Vec<_>>().join("\n\n");
+            crate::tr!(
+                "{text}\n\nMessages arrivés pendant ton tour (tiens-en compte dans ta réponse) :\n\n{news}",
+                "{text}\n\nMessages received during your turn (take them into account in your answer):\n\n{news}"
+            )
+        }
+        Ok(_) => text,
+        Err(err) => {
+            tracing::warn!("group messages not handed over: {err}");
+            text
+        }
+    }
 }
 
 /// Runs one action of the participant `caller` and returns the text for its agent.
@@ -48,25 +83,27 @@ pub async fn run(state: &Shared, caller: &str, input: GroupToolInput) -> AppResu
     match action.as_str() {
         "post" => {
             state.groups.post(caller, input.text.as_deref().unwrap_or_default()).await?;
-            Ok(crate::tr!("Message publié dans le chat de groupe.", "Message posted in the group chat."))
+            Ok(crate::tr!(
+                "Message publié dans le chat de groupe. Ne le redis pas à la fin de ton tour : si tu n'as rien de \
+                 nouveau à dire, termine par `<!-- neuron: pass -->` seul.",
+                "Message posted in the group chat. Don't say it again at the end of your turn: with nothing new to \
+                 say, end with `<!-- neuron: pass -->` alone."
+            ))
         }
         "read" => {
             let limit = input.limit.unwrap_or(READ_DEFAULT).clamp(1, READ_MAX);
+            let unread = state.groups.catch_up(caller).await?;
             let messages = state.db.call(move |c| groups::messages_since(c, &gid, 0, None, limit)).await?;
-            let lines: Vec<String> = messages
-                .iter()
-                .map(|m| {
-                    let from = match (&m.author, m.notice) {
-                        (_, true) => "Neuron",
-                        (Some(a), _) => a.handle.as_str(),
-                        (None, false) => crate::i18n::pick("Utilisateur", "User"),
-                    };
-                    format!("<message de=\"{from}\">\n{}\n</message>", m.text.replace("message de=", "message_de="))
-                })
-                .collect();
+            // Unread ones beyond the limit are shown too: they won't be handed to it again.
+            let first = messages.first().map_or(0, |m| m.seq);
+            let older = unread.iter().filter(|m| m.seq < first);
+            let lines: Vec<String> = older.chain(&messages).map(super::quoted).collect();
             Ok(lines.join("\n\n"))
         }
-        "tasks" => Ok(board(&state.db.call(move |c| groups::tasks(c, &gid)).await?)),
+        "tasks" => {
+            let text = board(&state.db.call(move |c| groups::tasks(c, &gid)).await?);
+            Ok(with_news(state, caller, text).await)
+        }
         "add_task" | "claim" | "complete" | "release" => {
             let act = action.clone();
             let (text, assigned, boss) = state
@@ -129,7 +166,7 @@ pub async fn run(state: &Shared, caller: &str, input: GroupToolInput) -> AppResu
                 })
                 .await?;
             state.groups.tasks_changed(&group, assigned, boss.map(|boss| (caller.to_string(), boss)));
-            Ok(text)
+            Ok(with_news(state, caller, text).await)
         }
         other => Err(AppError::Invalid(crate::tr!("action inconnue : {other}", "unknown action: {other}"))),
     }
