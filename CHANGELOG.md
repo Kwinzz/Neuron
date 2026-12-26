@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 - Add AIs to a conversation under way, up to four. An ordinary chat becomes a group and keeps its conversation; the AI
   already there keeps its memory of it.
