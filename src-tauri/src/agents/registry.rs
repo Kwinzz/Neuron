@@ -2552,7 +2552,8 @@ impl AgentRegistry {
                 AdapterEvent::SideAnswer { request_id, answer } => {
                     let waiting = self.lock().get_mut(&id).and_then(|s| s.side_questions.remove(&request_id));
                     if let Some(tx) = waiting {
-                        let _ = tx.send(answer);
+                        // Agents end it with Neuron's hidden line, like any answer: nobody hides it here.
+                        let _ = tx.send(answer.map(|text| super::summary::strip_marker(&text).trim().to_string()));
                     }
                 }
                 AdapterEvent::Warning(w) => tracing::debug!(thread = %id, "{w}"),
@@ -2973,7 +2974,9 @@ mod tests {
         assert_eq!((question.as_str(), history.len()), ("why \"x\"?", 0));
         // An answer nobody waits for is ignored.
         ev_tx.send(AdapterEvent::SideAnswer { request_id: "other".into(), answer: Err("no".into()) }).unwrap();
-        ev_tx.send(AdapterEvent::SideAnswer { request_id, answer: Ok("because".into()) }).unwrap();
+        ev_tx
+            .send(AdapterEvent::SideAnswer { request_id, answer: Ok("because\n\n<!-- neuron: ok | dit -->".into()) })
+            .unwrap();
         let shown = |kind: &'static str| {
             let collector = Arc::clone(&collector);
             async move {

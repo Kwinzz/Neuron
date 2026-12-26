@@ -6,7 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
 ### Added
+- `/btw <question>` in Antigravity chats: ask a side question while the agent works, without interrupting it or leaving a
+  trace in its conversation. By @FoxCraft67.
 - Set an AI of a group aside, until its quota resets or until you wake it: it no longer answers messages that aren't for
   it. Mention it with `@` for a single turn; it rests again afterwards.
 - Continuous work also spares the quotas, like the 24/7 mode: an AI that reaches the limit (95% by default) rests until
