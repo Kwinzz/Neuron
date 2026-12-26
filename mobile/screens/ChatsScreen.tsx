@@ -91,6 +91,7 @@ export function ChatsScreen({ onNewChat }: { onNewChat: () => void }) {
             <button
               key={f}
               type="button"
+              aria-pressed={filter === f}
               onClick={() => setFilter(f)}
               className={cn(
                 "h-8 rounded-full border px-3 text-xs transition-colors duration-150",

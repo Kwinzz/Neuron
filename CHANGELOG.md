@@ -15,8 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - Settings: every section can be reached in a small window (Devices, Notifications and Updates were cut off).
 - Small windows: all Extensions tabs stay visible, and a long project name no longer squeezes the chat title.
 - Live threads filtered on a project without chats show its name.
+- Groups: an AI's plan is shown above the question that asks to run it; `/plan` no longer flashes "Run the plan" before
+  any plan exists; every AI of the bar stays visible when "Continue" appears.
+- Phone, glass theme: messages no longer show through the title of the chat.
 - A project of a computer with another version of Neuron no longer crashes the context view.
-- Quick prompt: generic CLIs, which it can't use, are no longer offered; long project names leave room for the title.
+- Quick prompt: generic CLIs, which it can't use, are no longer offered; long project names leave room for the title and the time.
 - Glass theme: labels of plain buttons stay readable on a light background; dialogs fit a small window.
 - Touch screens: copy, edit and stop buttons, only shown on hover until now, are visible.
 - Phone: tables no longer break words into columns of a few letters; theme previews can be seen; no empty frames.

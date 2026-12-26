@@ -11,8 +11,12 @@ import { agentMeta } from "@/lib/agents";
 import { describeStatus, statusMeta, TONE_TEXT } from "@/lib/status";
 import { useChat } from "@/stores/chat";
 import { useLive } from "@/stores/live";
+import { asObject, str } from "../json";
+import { MarkdownFileCard } from "../MarkdownFileCard";
 import { PermissionCard } from "../PermissionCard";
 import { PlanApproval } from "../PlanApproval";
+import { PlanBlock } from "../PlanBlock";
+import { baseName } from "../planDocs";
 import { QuestionCard } from "../QuestionCard";
 import { Timeline } from "../Timeline";
 import { extractLivePreview } from "./livePreview";
@@ -57,8 +61,9 @@ export const MemberLiveCard = memo(function MemberLiveCard({
     () => turn.filter((i) => i.kind === "permission" && i.state === "pending"),
     [turn],
   );
-  const { lastText, toolCount, fileCount } = useMemo(() => {
+  const { lastText, toolCount, fileCount, exitPlanTool } = useMemo(() => {
     let latestText: Extract<ChatItem, { kind: "text" }> | null = null;
+    let latestExitPlan: Extract<ChatItem, { kind: "tool" }> | null = null;
     let tools = 0;
     const files = new Set<string>();
     for (const item of turn) {
@@ -66,6 +71,7 @@ export const MemberLiveCard = memo(function MemberLiveCard({
         latestText = item;
       } else if (item.kind === "tool") {
         tools += 1;
+        if (item.name === "ExitPlanMode") latestExitPlan = item;
         for (const change of item.changes) files.add(change.path);
       }
     }
@@ -73,6 +79,7 @@ export const MemberLiveCard = memo(function MemberLiveCard({
       lastText: latestText,
       toolCount: tools,
       fileCount: files.size,
+      exitPlanTool: latestExitPlan,
     };
   }, [turn]);
 
@@ -175,15 +182,33 @@ export const MemberLiveCard = memo(function MemberLiveCard({
         )}
 
         {!open &&
-          pending.map((item) =>
-            item.kind !== "permission" ? null : item.toolName === "ExitPlanMode" ? (
-              <PlanApproval key={item.id} item={item} threadId={id} />
-            ) : item.toolName === "AskUserQuestion" ? (
-              <QuestionCard key={item.id} item={item} threadId={id} />
-            ) : (
-              <PermissionCard key={item.id} item={item} threadId={id} />
-            ),
-          )}
+          pending.map((item) => {
+            if (item.kind !== "permission") return null;
+            if (item.toolName === "ExitPlanMode") {
+              const planInput = asObject(item.input);
+              const planText = str(planInput, "plan");
+              const planFile = str(planInput, "planFilePath");
+              return (
+                <div key={item.id} className="flex min-w-0 flex-col gap-2">
+                  {exitPlanTool ? (
+                    <PlanBlock item={exitPlanTool} />
+                  ) : planText?.trim() ? (
+                    <MarkdownFileCard
+                      name={planFile ? baseName(planFile) : "plan.md"}
+                      path={planFile}
+                      content={planText}
+                      badge={t("chat.planBadge")}
+                    />
+                  ) : null}
+                  <PlanApproval item={item} threadId={id} />
+                </div>
+              );
+            }
+            if (item.toolName === "AskUserQuestion") {
+              return <QuestionCard key={item.id} item={item} threadId={id} />;
+            }
+            return <PermissionCard key={item.id} item={item} threadId={id} />;
+          })}
 
         <CollapsibleContent className="overflow-hidden [overflow-anchor:none] duration-150 ease-snappy data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
           {turn.length > 0 && (

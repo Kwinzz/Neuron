@@ -59,83 +59,85 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
 
   return (
     <div className="@container mb-1.5 flex min-w-0 flex-col rounded-xl border bg-card px-1.5 py-1">
-      <div className="flex min-w-0 items-center gap-1">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
           {group.members.map((m, idx) => (
             <GroupMemberChip key={m.threadId} member={m} threadId={threadId} isLead={idx === 0} />
           ))}
         </div>
 
-        {group.tasks.length > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="ghost" size="sm" className={SMALL} title={t("chat.groupTasks")} aria-label={t("chat.groupTasks")}>
-                <ListChecks className={doing ? "size-3.5 text-live" : "size-3.5"} />
-                {done}/{group.tasks.length}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {group.tasks.length > 0 && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" className={SMALL} title={t("chat.groupTasks")} aria-label={t("chat.groupTasks")}>
+                  <ListChecks className={doing ? "size-3.5 text-live" : "size-3.5"} />
+                  {done}/{group.tasks.length}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" side="top" className="w-96 max-w-[calc(100vw-2rem)]">
+                <PopoverTitle>{t("chat.groupTasks")}</PopoverTitle>
+                <GroupTasksPanel tasks={group.tasks} />
+              </PopoverContent>
+            </Popover>
+          )}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className={SMALL} title={t("chat.groupTurnsHint")}>
+                <Repeat2 className="size-3.5 sm:hidden" aria-hidden />
+                <span className="max-sm:hidden">{t("chat.groupTurn")}</span>
+                {turn}/{group.maxTurns || "∞"}
+                {until && (
+                  <span className="flex items-center gap-1 text-live" title={`${t("chat.groupWork")} · ${t("chat.groupWorkUntil", { time: until })}`}>
+                    <Loop className="size-3.5" aria-hidden />
+                    <span className="max-sm:hidden">{until}</span>
+                  </span>
+                )}
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="w-96 max-w-[calc(100vw-2rem)]">
-              <PopoverTitle>{t("chat.groupTasks")}</PopoverTitle>
-              <GroupTasksPanel tasks={group.tasks} />
-            </PopoverContent>
-          </Popover>
-        )}
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className={SMALL} title={t("chat.groupTurnsHint")}>
-              <Repeat2 className="size-3.5 sm:hidden" aria-hidden />
-              <span className="max-sm:hidden">{t("chat.groupTurn")}</span>
-              {turn}/{group.maxTurns || "∞"}
-              {until && (
-                <span className="flex items-center gap-1 text-live" title={`${t("chat.groupWork")} · ${t("chat.groupWorkUntil", { time: until })}`}>
-                  <Loop className="size-3.5" aria-hidden />
-                  <span className="max-sm:hidden">{until}</span>
-                </span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("chat.groupTurnsHint")}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={String(group.maxTurns)} onValueChange={setLimit}>
+                {turnChoices(group.maxTurns).map((n) => (
+                  <DropdownMenuRadioItem key={n} value={String(n)}>
+                    {t("chat.groupTurnsOption", { n })}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              {canWork && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="flex flex-col gap-0.5 text-xs font-normal text-muted-foreground">
+                    <span className="text-foreground">{t("chat.groupWork")}</span>
+                    {t("chat.groupWorkHint")}
+                  </DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={until ? "on" : "0"} onValueChange={setWork}>
+                    <DropdownMenuRadioItem value="0">{t("chat.groupWorkOff")}</DropdownMenuRadioItem>
+                    {until && <DropdownMenuRadioItem value="on" disabled>{t("chat.groupWorkUntil", { time: until })}</DropdownMenuRadioItem>}
+                    {WORK_HOURS.map((n) => (
+                      <DropdownMenuRadioItem key={n} value={String(n)}>
+                        {t("chat.groupWorkFor", { n })}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </>
               )}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("chat.groupTurnsHint")}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={String(group.maxTurns)} onValueChange={setLimit}>
-              {turnChoices(group.maxTurns).map((n) => (
-                <DropdownMenuRadioItem key={n} value={String(n)}>
-                  {t("chat.groupTurnsOption", { n })}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            {canWork && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="flex flex-col gap-0.5 text-xs font-normal text-muted-foreground">
-                  <span className="text-foreground">{t("chat.groupWork")}</span>
-                  {t("chat.groupWorkHint")}
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={until ? "on" : "0"} onValueChange={setWork}>
-                  <DropdownMenuRadioItem value="0">{t("chat.groupWorkOff")}</DropdownMenuRadioItem>
-                  {until && <DropdownMenuRadioItem value="on" disabled>{t("chat.groupWorkUntil", { time: until })}</DropdownMenuRadioItem>}
-                  {WORK_HOURS.map((n) => (
-                    <DropdownMenuRadioItem key={n} value={String(n)}>
-                      {t("chat.groupWorkFor", { n })}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-        {waiting && (
-          <Button
-            size="sm"
-            className="h-7 shrink-0 animate-in fade-in-0 duration-150"
-            title={t(group.phase === "paused" ? "chat.groupPausedHint" : "chat.groupStoppedHint")}
-            onClick={() => void resumeGroup(threadId)}
-          >
-            <Play className="fill-current" />
-            {t("chat.groupContinue")}
-          </Button>
-        )}
+          {waiting && (
+            <Button
+              size="sm"
+              className="h-7 shrink-0 animate-in fade-in-0 duration-150"
+              title={t(group.phase === "paused" ? "chat.groupPausedHint" : "chat.groupStoppedHint")}
+              onClick={() => void resumeGroup(threadId)}
+            >
+              <Play className="fill-current" />
+              {t("chat.groupContinue")}
+            </Button>
+          )}
+        </div>
       </div>
       <GroupQuotas members={group.members} device={deviceOfThread(threadId)} />
     </div>

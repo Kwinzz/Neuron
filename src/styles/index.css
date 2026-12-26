@@ -635,6 +635,11 @@ html[data-theme="glass"] [data-surface="bar"] {
   -webkit-backdrop-filter: blur(18px) saturate(160%);
   backdrop-filter: blur(18px) saturate(160%);
 }
+/* Painted-lights glass (phone, Linux, Win10): dense frosted tint on the sticky chat header so scrolled message text
+   behind it never clashes with the title or actions (even where backdrop-filter is skipped). */
+html[data-theme="glass"]:not([data-backdrop]):not([data-wallpaper]) header[data-surface="bar"] {
+  background: oklch(0.16 0.018 270 / 88%);
+}
 /* Switch knob: solid, the translucent background would turn it grey. */
 html[data-theme="glass"] [data-slot="setting-switch-thumb"][class*="translate-x-4"] {
   background-color: oklch(0.2 0.01 270);

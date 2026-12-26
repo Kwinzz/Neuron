@@ -432,8 +432,14 @@ export function QuickLauncher() {
                   <ChatLogo agent={chat.agent} group={chat.group} size={16} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{chat.title || t("common.untitledChat")}</span>
-                <span className="max-w-48 shrink-0 truncate text-xs text-muted-foreground">
-                  {[project ? null : chat.projectName, formatRelative(chat.updatedAt)].filter(Boolean).join(" · ")}
+                <span className="flex max-w-52 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  {!project && chat.projectName && (
+                    <>
+                      <span className="min-w-0 truncate">{chat.projectName}</span>
+                      <span aria-hidden className="shrink-0">·</span>
+                    </>
+                  )}
+                  <span className="shrink-0 whitespace-nowrap">{formatRelative(chat.updatedAt)}</span>
                 </span>
               </Row>
             </li>

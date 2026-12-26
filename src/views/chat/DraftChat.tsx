@@ -287,7 +287,7 @@ export function DraftChat({
 
   return (
     <div className="flex min-h-full flex-col px-4 md:px-6">
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-3 py-12 text-center">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center gap-3 py-6 text-center [@media(min-height:740px)]:py-12">
         <div className="flex size-11 items-center justify-center rounded-xl border bg-card animate-in fade-in-0 slide-in-from-bottom-2 fill-mode-backwards duration-300 ease-snappy">
           <MessageSquarePlus className="size-5 text-muted-foreground" />
         </div>

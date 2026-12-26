@@ -53,6 +53,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
   const group = useLive((s) => s.threads[threadId]?.group ?? null);
   const projectId = useLive((s) => s.threads[threadId]?.projectId ?? null);
   const planMode = useLive((s) => s.threads[threadId]?.permissionMode === "plan");
+  const known = useLive((s) => s.threads[threadId] !== undefined);
   const active = statusMeta(status).active;
   const members = group?.members ?? EMPTY_MEMBERS;
   const leadThreadId = members[0]?.threadId ?? null;
@@ -198,23 +199,25 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
   const targets = useMemo(() => mentionTargets(names), [names]);
   const delivery = useMemo(() => computeGroupMessageDelivery(items, members), [items, members]);
 
-  // Avoid popping up "Run the plan" when the user merely toggles Plan mode on a finished non-plan turn.
+  // Avoid popping up "Run the plan" when the user merely toggles Plan mode or sends `/plan` after a non-plan turn.
+  // Adjusted synchronously during render (not in an effect) so `PlanFollowUp` never flashes for a frame on transition.
   const lastItem = items.at(-1);
   const lastPostId = lastItem?.kind === "group_post" ? lastItem.id : null;
-  const [suppressedPlanPostId, setSuppressedPlanPostId] = useState<string | null>(null);
-  const prevPlanModeRef = useRef(planMode);
-  useEffect(() => {
-    if (!prevPlanModeRef.current && planMode && status === "done" && lastPostId !== null) {
-      setSuppressedPlanPostId(lastPostId);
-    } else if (!planMode) {
-      setSuppressedPlanPostId(null);
-    }
-    prevPlanModeRef.current = planMode;
-  }, [planMode, status, lastPostId]);
-  useEffect(() => {
-    setSuppressedPlanPostId(null);
-    prevPlanModeRef.current = planMode;
-  }, [threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A mode that merely arrives with the thread's details (`known`) is not a switch: its plan can still be run.
+  const [planGuard, setPlanGuard] = useState<{
+    threadId: string;
+    known: boolean;
+    planMode: boolean;
+    suppressedPostId: string | null;
+  }>(() => ({ threadId, known, planMode, suppressedPostId: null }));
+  let suppressedPlanPostId = planGuard.suppressedPostId;
+  if (planGuard.threadId !== threadId || planGuard.known !== known) {
+    suppressedPlanPostId = null;
+    setPlanGuard({ threadId, known, planMode, suppressedPostId: null });
+  } else if (planGuard.planMode !== planMode) {
+    suppressedPlanPostId = planMode ? lastPostId : null;
+    setPlanGuard({ threadId, known, planMode, suppressedPostId: suppressedPlanPostId });
+  }
   useEffect(() => {
     if (loaded) scrollToBottom(false);
   }, [threadId, loaded, scrollToBottom]);

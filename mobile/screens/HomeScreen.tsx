@@ -61,6 +61,7 @@ export function HomeScreen({
     .slice(0, RECENT)
     .map((c) => c.id);
   const multiHost = hosts.length > 1;
+  const hasConnectedHost = hosts.some((h) => h.connected);
 
   if (hosts.length === 0) {
     return (
@@ -90,7 +91,7 @@ export function HomeScreen({
         ))}
       </div>
 
-      <Button type="button" size="lg" className="w-full" onClick={onNewChat}>
+      <Button type="button" size="lg" className="w-full" disabled={!hasConnectedHost} onClick={onNewChat}>
         <MessageSquarePlus className="size-4" aria-hidden />
         <span>{t("mobile.newChat")}</span>
       </Button>
