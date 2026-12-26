@@ -106,7 +106,7 @@ fn display_title(title: &str) -> String {
     if trimmed.is_empty() { crate::tr!("Chat sans titre", "Untitled chat") } else { trimmed.to_string() }
 }
 
-fn agent_label(agent: AgentKind) -> &'static str {
+pub(crate) fn agent_label(agent: AgentKind) -> &'static str {
     match agent {
         AgentKind::ClaudeCode => "Claude Code",
         AgentKind::Antigravity => "Antigravity",
