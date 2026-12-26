@@ -668,3 +668,27 @@ fn a_note_in_the_pass_marker_is_kept() {
     assert_eq!(pass_note("<!-- neuron: pass -->"), "");
     assert_eq!(pass_note("<!-- neuron: ok | fini -->"), "");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_message_reaches_claude_during_its_turn() {
+    let b = bench(|_, _, _| Act::Hang);
+    let id = b.create("Longue tâche").await;
+    while b.received.lock().unwrap().len() < 3 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    cmd::send_message_inner(&b.state, id.clone(), "Mon PC lague".into(), None).await.unwrap();
+    for _ in 0..200 {
+        if b.received(AgentKind::ClaudeCode).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let claude = b.received(AgentKind::ClaudeCode);
+    assert_eq!(claude.len(), 2, "handed over without waiting for the end of the turn");
+    assert!(claude[1].contains("Mon PC lague") && !claude[1].contains("Longue tâche"), "{}", claude[1]);
+    // The others can't read during a turn: theirs waits.
+    assert_eq!(b.received(AgentKind::Codex).len(), 1);
+    assert_eq!(b.received(AgentKind::Antigravity).len(), 1);
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    b.until(&id, GroupPhase::Stopped).await;
+}

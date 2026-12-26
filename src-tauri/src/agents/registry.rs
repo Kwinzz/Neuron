@@ -1159,12 +1159,21 @@ impl AgentRegistry {
         applied
     }
 
-    /// Stop the current turn: interrupt, then kill the process tree if it doesn't comply in time.
+    /// Whether a message sent now is read during the current turn, between two steps: only Claude Code does that.
+    pub(crate) fn reads_while_working(&self, thread_id: &str, agent: AgentKind) -> bool {
+        agent == AgentKind::ClaudeCode
+            && self
+                .lock()
+                .get(thread_id)
+                .is_some_and(|s| s.busy && !s.stale && !s.stop_requested && !s.shutdown_requested)
+    }
+
     /// A stop was asked and the turn isn't over yet.
     fn stop_under_way(&self, thread_id: &str) -> bool {
         self.lock().get(thread_id).is_some_and(|s| s.stop_requested)
     }
 
+    /// Stop the current turn: interrupt, then kill the process tree if it doesn't comply in time.
     pub fn stop(self: &Arc<Self>, events: &Arc<dyn EventSink>, db: &Db, thread_id: &str) -> AppResult<()> {
         let stop_gen = {
             let mut sessions = self.lock();

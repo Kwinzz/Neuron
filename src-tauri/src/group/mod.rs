@@ -111,6 +111,12 @@ enum Cmd {
         member: String,
         error: String,
     },
+    /// The same for messages handed over during its turn, from `seq` on.
+    HandoverFailed {
+        member: String,
+        seq: i64,
+        error: String,
+    },
     /// Deleted or restored: read again from the database when needed.
     Forget {
         group: String,
@@ -395,6 +401,12 @@ impl Rooms {
                 }
                 Ok(())
             }
+            Cmd::HandoverFailed { member, seq, error } => {
+                tracing::warn!(%error, "message not handed over during the turn");
+                let Some(group) = self.group(&member).await? else { return Ok(()) };
+                self.room(&group).await?.schedule.missed(&member, seq);
+                self.advance(&group).await
+            }
             Cmd::Forget { group, reply } => {
                 self.open.remove(&group);
                 self.group_of.retain(|_, g| g.as_deref() != Some(group.as_str()));
@@ -572,6 +584,53 @@ impl Rooms {
         let targets = names::mentions(&text, &room.names());
         room.schedule.user_message(seq, &targets);
         room.summary = None;
+        self.hand_over(group, &targets).await
+    }
+
+    /// Gives a message of the user at once to the participants at work that can read it between two steps: a turn may
+    /// last an hour. The others get it with their next turn, or with a `neuron_group` result.
+    async fn hand_over(&mut self, group: &str, targets: &[String]) -> AppResult<()> {
+        let agents = Arc::clone(&self.state.agents);
+        let room = self.room(group).await?;
+        let working: Vec<(String, i64)> = room
+            .schedule
+            .members
+            .iter()
+            .filter(|m| m.running && (targets.is_empty() || targets.contains(&m.id)))
+            // Waiting for an approval: the turn is on hold, and so is the message.
+            .filter(|m| !room.approvals.contains_key(&m.id) && agents.reads_while_working(&m.id, m.agent))
+            .map(|m| (m.id.clone(), m.seen))
+            .collect();
+        for (member, seen) in working {
+            let (gid, mid) = (group.to_string(), member.clone());
+            let (messages, latest, origin) = self
+                .state
+                .db
+                .call(move |c| {
+                    let messages = groups::messages_since(c, &gid, seen, Some(&mid), MAX_DELIVERED)?;
+                    let origin = group_origin(c, &gid, &messages)?;
+                    Ok((messages, chat::next_seq(c, &gid)? - 1, origin))
+                })
+                .await?;
+            if messages.is_empty() {
+                continue;
+            }
+            self.room(group).await?.schedule.caught_up(&member, latest);
+            let mut text: String = messages.iter().map(|m| quoted(m) + "\n\n").collect();
+            text.push_str(crate::i18n::pick(
+                "(Chat de groupe — messages arrivés pendant que tu travailles. Réponds tout de suite à l'utilisateur, en \
+                 bref, avec l'action `post` de `neuron_group`, puis tiens-en compte et poursuis ton travail.)",
+                "(Group chat — messages received while you work. Answer the user right away, briefly, with the `post` \
+                 action of `neuron_group`, then take them into account and carry on with your work.)",
+            ));
+            let attachments = attachments_of(messages);
+            let state = Arc::clone(&self.state);
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = state.agents.send_prompt(&state, &member, &text, attachments, Some(origin)).await {
+                    let _ = state.groups.tx.send(Cmd::HandoverFailed { member, seq: seen + 1, error: err.to_string() });
+                }
+            });
+        }
         Ok(())
     }
 
@@ -796,16 +855,9 @@ impl Rooms {
                 .call(move |c| {
                     let messages = groups::messages_since(c, &gid, seen, Some(&mid), MAX_DELIVERED)?;
                     let latest = chat::next_seq(c, &gid)? - 1;
-                    let group = threads::get(c, &gid)?.ok_or_else(|| AppError::NotFound(format!("chat {gid}")))?;
                     // The reminder covers every task it holds now.
                     groups::mark_nudged(c, &gid, &mid)?;
-                    let origin = InterChatOrigin {
-                        from_thread_id: gid.clone(),
-                        from_title: group.title,
-                        from_agent: group.agent,
-                        depth: messages.iter().map(|m| m.depth).max().unwrap_or_default(),
-                        from_device: None,
-                    };
+                    let origin = group_origin(c, &gid, &messages)?;
                     Ok((messages, latest, groups::tasks(c, &gid)?, origin))
                 })
                 .await?
@@ -827,9 +879,7 @@ impl Rooms {
         if wake == Wake::Round {
             text.push_str(&round_note(minutes));
         }
-        let mut paths = HashSet::new();
-        let attachments: Vec<Attachment> =
-            messages.into_iter().flat_map(|m| m.attachments).filter(|a| paths.insert(a.path.clone())).collect();
+        let attachments = attachments_of(messages);
         self.room(group).await?.schedule.started(member, latest);
         let (state, member) = (Arc::clone(&self.state), member.to_string());
         // Starting a CLI takes a moment: the group goes on meanwhile.
@@ -930,6 +980,24 @@ impl Room {
         let named = |m: &Member| Named { id: m.id.clone(), handle: m.handle.clone(), agent: m.agent };
         self.schedule.members.iter().map(named).collect()
     }
+}
+
+/// Where the messages handed to a participant come from.
+fn group_origin(c: &rusqlite::Connection, group: &str, messages: &[GroupMessage]) -> AppResult<InterChatOrigin> {
+    let head = threads::get(c, group)?.ok_or_else(|| AppError::NotFound(format!("chat {group}")))?;
+    Ok(InterChatOrigin {
+        from_thread_id: group.to_string(),
+        from_title: head.title,
+        from_agent: head.agent,
+        depth: messages.iter().map(|m| m.depth).max().unwrap_or_default(),
+        from_device: None,
+    })
+}
+
+/// Their files, each one once.
+fn attachments_of(messages: Vec<GroupMessage>) -> Vec<Attachment> {
+    let mut paths = HashSet::new();
+    messages.into_iter().flat_map(|m| m.attachments).filter(|a| paths.insert(a.path.clone())).collect()
 }
 
 fn groups_handle(schedule: &Schedule, member: &str) -> String {

@@ -252,6 +252,14 @@ impl Schedule {
         }
     }
 
+    /// A message handed to it during its turn (at `seq`) never reached it: it waits for the next one.
+    pub fn missed(&mut self, id: &str, seq: i64) {
+        if let Some(m) = self.member_mut(id).filter(|m| m.seen >= seq) {
+            m.seen = seq - 1;
+            m.wake = m.wake.or(Some(Wake::News));
+        }
+    }
+
     /// `busy`: participants with an unfinished task. The others have nothing to be reminded of.
     pub fn tasks_left(&mut self, busy: &[String]) {
         for m in self.members.iter_mut().filter(|m| m.wake == Some(Wake::Task) && !busy.contains(&m.id)) {
@@ -466,6 +474,27 @@ mod tests {
             s.ended(id, TurnEnd::Answered);
         }
         assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn a_message_read_during_the_turn_needs_no_other_one_unless_it_got_lost() {
+        for lost in [false, true] {
+            let mut s = trio(6);
+            s.user_message(1, &["a".into()]);
+            go(&mut s, 1);
+            s.user_message(2, &["a".into()]);
+            s.caught_up("a", 2);
+            if lost {
+                s.missed("a", 2);
+            }
+            s.post(3, Some("a"), &[]);
+            s.ended("a", TurnEnd::Answered);
+            if lost {
+                assert_eq!(go(&mut s, 3), ["a"]);
+            } else {
+                assert_eq!(s.next(&[]), Step::Settled);
+            }
+        }
     }
 
     #[test]
