@@ -14,7 +14,7 @@ export function NewChatScreen({ onPicked }: { onPicked: () => void }) {
   const projects = useNav((s) => s.projects);
   const loaded = useNav((s) => s.loaded);
   const hosts = useDevices((s) => s.devices?.hosts ?? EMPTY);
-  const hostName = useMemo(() => new Map(hosts.map((h) => [h.nodeId, h.name])), [hosts]);
+  const hostById = useMemo(() => new Map(hosts.map((h) => [h.nodeId, h])), [hosts]);
   // Most recently opened first: that's where the next chat usually goes.
   const sorted = useMemo(
     () => [...projects].sort((a, b) => (b.lastOpenedAt ?? b.createdAt) - (a.lastOpenedAt ?? a.createdAt)),
@@ -60,17 +60,20 @@ export function NewChatScreen({ onPicked }: { onPicked: () => void }) {
           <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {sorted.map((project) => {
               const device = deviceOfProject(project.id);
+              const host = device ? hostById.get(device) : undefined;
+              const online = host?.connected ?? false;
               return (
                 <li key={project.id}>
                   <button
                     type="button"
+                    disabled={!online}
                     onClick={() => start(project.id)}
-                    className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-muted"
+                    className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-muted disabled:opacity-50"
                   >
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-sm text-foreground">{project.name}</span>
                       <span className="truncate text-xs text-muted-foreground">
-                        {[device ? hostName.get(device) : undefined, project.path].filter(Boolean).join(" · ")}
+                        {[host?.name, !online ? t("mobile.offline") : null, project.path].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

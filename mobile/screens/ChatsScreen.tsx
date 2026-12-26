@@ -52,12 +52,15 @@ export function ChatsScreen({ onNewChat }: { onNewChat: () => void }) {
     const q = normalize(query.trim());
     const out = new Map<Group, string[]>();
     for (const chat of chats) {
-      if (chat.archivedAt !== null) continue;
-      const status = live[chat.id]?.status ?? chat.status;
+      const current = live[chat.id];
+      if ((current ? current.archivedAt : chat.archivedAt) !== null) continue;
+      const status = current?.status ?? chat.status;
       if (filter === "attention" && attention[chat.id] === undefined) continue;
       if (filter === "running" && !statusMeta(status).active) continue;
-      if (q && !normalize(`${chat.title} ${chat.projectName ?? ""}`).includes(q)) continue;
-      const group = groupOf(chat, today);
+      const title = current?.title ?? chat.title;
+      const projectName = current?.projectName ?? chat.projectName;
+      if (q && !normalize(`${title} ${projectName ?? ""}`).includes(q)) continue;
+      const group = groupOf(current ?? chat, today);
       const ids = out.get(group) ?? [];
       ids.push(chat.id);
       out.set(group, ids);
@@ -129,8 +132,8 @@ export function ChatsScreen({ onNewChat }: { onNewChat: () => void }) {
         </section>
       ))}
 
-      <div className="mobile-bottom sticky bottom-0 mt-auto flex justify-end p-4">
-        <Button type="button" size="lg" className="rounded-full shadow-lg" onClick={onNewChat}>
+      <div className="mobile-bottom pointer-events-none sticky bottom-0 mt-auto flex justify-end p-4">
+        <Button type="button" size="lg" className="pointer-events-auto rounded-full shadow-lg" onClick={onNewChat}>
           <MessageSquarePlus className="size-4" aria-hidden />
           <span>{t("mobile.newChat")}</span>
         </Button>

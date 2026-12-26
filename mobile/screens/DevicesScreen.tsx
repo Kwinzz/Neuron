@@ -4,9 +4,11 @@ import type { NearbyDevice } from "@/bindings/NearbyDevice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
-import { ipcErrorMessage, remote } from "@/lib/ipc";
+import { clearRemoteDeviceCache, ipcErrorMessage, remote } from "@/lib/ipc";
 import { IS_ANDROID } from "@/lib/platform";
 import { useDevices } from "@/stores/devices";
+import { useLive } from "@/stores/live";
+import { useNav } from "@/stores/nav";
 import { toast } from "@/stores/toast";
 
 const EMPTY: never[] = [];
@@ -95,8 +97,15 @@ export function DevicesScreen() {
 
   const forget = async (nodeId: string, name: string) => {
     if (!window.confirm(t("mobile.forgetConfirm", { name }))) return;
-    await remote.forget(nodeId).catch(() => undefined);
-    await useDevices.getState().load();
+    try {
+      await remote.forget(nodeId);
+      clearRemoteDeviceCache(nodeId);
+      useLive.getState().removeByDevice(nodeId);
+      await useDevices.getState().load();
+      void useNav.getState().load();
+    } catch (err) {
+      toast({ tone: "danger", title: ipcErrorMessage(err) });
+    }
   };
 
   const paired = new Set(hosts.map((h) => h.nodeId));
@@ -168,29 +177,40 @@ export function DevicesScreen() {
         {nearby !== null && candidates.length === 0 && (
           <p className="text-sm text-muted-foreground">{t("mobile.nearbyEmpty")}</p>
         )}
-        {candidates.map((device) => (
-          <form
-            key={device.nodeId}
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const code = codes[device.nodeId] ?? "";
-              if (code.trim()) void pair(() => remote.pair(device.nodeId, code));
-            }}
-          >
-            <span className="min-w-0 flex-1 truncate text-sm">{device.name}</span>
-            <Input
-              value={codes[device.nodeId] ?? ""}
-              onChange={(e) => setCodes((c) => ({ ...c, [device.nodeId]: e.target.value }))}
-              inputMode="numeric"
-              placeholder={t("mobile.codePlaceholder")}
-              className="h-11 w-36"
-            />
-            <Button type="submit" variant="outline" className="h-11" disabled={busy}>
-              {t("mobile.pairWithInvite")}
-            </Button>
-          </form>
-        ))}
+        {candidates.map((device) => {
+          const code = codes[device.nodeId] ?? "";
+          return (
+            <form
+              key={device.nodeId}
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!code.trim()) return;
+                void pair(async () => {
+                  const pairedName = await remote.pair(device.nodeId, code.trim());
+                  setCodes((c) => {
+                    const next = { ...c };
+                    delete next[device.nodeId];
+                    return next;
+                  });
+                  return pairedName;
+                });
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate text-sm">{device.name}</span>
+              <Input
+                value={code}
+                onChange={(e) => setCodes((c) => ({ ...c, [device.nodeId]: e.target.value }))}
+                inputMode="numeric"
+                placeholder={t("mobile.codePlaceholder")}
+                className="h-11 w-28 shrink-0"
+              />
+              <Button type="submit" variant="outline" className="h-11 shrink-0" disabled={busy || !code.trim()}>
+                {t("mobile.pairWithInvite")}
+              </Button>
+            </form>
+          );
+        })}
       </section>
     </div>
   );

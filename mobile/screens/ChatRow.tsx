@@ -3,6 +3,7 @@ import { ChatLogo } from "@/components/ui/ChatLogo";
 import { runningAgents } from "@/lib/group";
 import { LiveTimer } from "@/components/ui/LiveTimer";
 import { StatusDot } from "@/components/ui/StatusDot";
+import { t } from "@/i18n";
 import { formatRelative } from "@/lib/format";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { statusMeta } from "@/lib/status";
@@ -30,7 +31,7 @@ export function ChatRow({ id, now, showDevice }: { id: string; now: number; show
       <ChatLogo agent={thread.agent} group={thread.group} size={18} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={cn("truncate text-sm", attention ? "font-medium text-foreground" : "text-foreground")}>
-          {thread.title}
+          {thread.title || t("common.untitledChat")}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <StatusDot status={thread.status} count={runningAgents(thread.group)} />

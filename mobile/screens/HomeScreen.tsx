@@ -37,7 +37,7 @@ export function HomeScreen({
   const attentionIds = useLive(
     useShallow((s) =>
       Object.keys(s.attention)
-        .filter((id) => s.threads[id] && s.threads[id].archivedAt === null)
+        .filter((id) => s.threads[id] && s.threads[id].groupId === null && s.threads[id].archivedAt === null)
         .sort(
           (a, b) =>
             ATTENTION_ORDER[s.attention[a] ?? "done"] - ATTENTION_ORDER[s.attention[b] ?? "done"] ||
@@ -48,7 +48,7 @@ export function HomeScreen({
   const runningIds = useLive(
     useShallow((s) =>
       Object.values(s.threads)
-        .filter((x) => statusMeta(x.status).active && s.attention[x.id] === undefined)
+        .filter((x) => x.groupId === null && x.archivedAt === null && statusMeta(x.status).active && s.attention[x.id] === undefined)
         .sort((a, b) => b.runStartedAt - a.runStartedAt)
         .map((x) => x.id),
     ),
