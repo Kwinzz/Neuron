@@ -28,7 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { cn } from "cn";
 import { AgyMemoryLine } from "./AgyMemoryLine";
 import { CliUpdateLine } from "./CliUpdateLine";
@@ -108,7 +108,7 @@ function ProviderRow({ agent, loaded }: { agent: AgentKind; loaded: boolean }) {
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-sm font-medium text-foreground">
-              {AGENTS[agent].label}
+              {agentMeta(agent).label}
             </span>
             {access?.version && (
               <span className="shrink-0 font-mono text-xs text-muted-foreground">

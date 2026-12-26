@@ -23,6 +23,7 @@ import { useStickToBottom } from "../useStickToBottom";
 import { useStopOnEscape } from "../useStopOnEscape";
 import { GroupMembersBar } from "./GroupMembersBar";
 import { MemberLiveCard } from "./MemberLiveCard";
+import { computeGroupMessageDelivery } from "./messageDelivery";
 import "../chat.css";
 
 const EMPTY_ITEMS: ChatItem[] = [];
@@ -195,6 +196,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
     [members, items],
   );
   const targets = useMemo(() => mentionTargets(names), [names]);
+  const delivery = useMemo(() => computeGroupMessageDelivery(items, members), [items, members]);
 
   // Avoid popping up "Run the plan" when the user merely toggles Plan mode on a finished non-plan turn.
   const lastItem = items.at(-1);
@@ -243,7 +245,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
               <p className="mt-1 text-sm text-muted-foreground">{t("chat.groupEmptyHint")}</p>
             </div>
           ) : (
-            <Timeline items={items} threadId={threadId} agent={agent} active={active} />
+            <Timeline items={items} threadId={threadId} agent={agent} active={active} groupDelivery={delivery} />
           )}
           {loaded && liveCardsCount > 0 && (
             <div className="flex min-w-0 flex-col gap-4">

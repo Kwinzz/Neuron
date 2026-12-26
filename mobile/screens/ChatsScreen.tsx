@@ -43,6 +43,7 @@ export function ChatsScreen({ onNewChat }: { onNewChat: () => void }) {
   const live = useLive((s) => s.threads);
   const attention = useLive((s) => s.attention);
   const multiHost = useDevices((s) => (s.devices?.hosts ?? EMPTY).length > 1);
+  const hasConnectedHost = useDevices((s) => (s.devices?.hosts ?? EMPTY).some((h) => h.connected));
   const now = useNow(60_000);
 
   const groups = useMemo(() => {
@@ -132,12 +133,14 @@ export function ChatsScreen({ onNewChat }: { onNewChat: () => void }) {
         </section>
       ))}
 
-      <div className="mobile-bottom pointer-events-none sticky bottom-0 mt-auto flex justify-end p-4">
-        <Button type="button" size="lg" className="pointer-events-auto rounded-full shadow-lg" onClick={onNewChat}>
-          <MessageSquarePlus className="size-4" aria-hidden />
-          <span>{t("mobile.newChat")}</span>
-        </Button>
-      </div>
+      {hasConnectedHost && (
+        <div className="mobile-bottom pointer-events-none sticky bottom-0 mt-auto flex justify-end p-4">
+          <Button type="button" size="lg" className="pointer-events-auto rounded-full shadow-lg" onClick={onNewChat}>
+            <MessageSquarePlus className="size-4" aria-hidden />
+            <span>{t("mobile.newChat")}</span>
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

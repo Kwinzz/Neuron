@@ -54,7 +54,7 @@ export function ThemePicker({ value, onChange, touch = false, className }: Theme
               checked ? "border-ring bg-accent/60" : "hover:bg-accent/40",
             )}
           >
-            <span className={cn("theme-preview", `theme-preview-${theme}`, touch ? "h-24" : "h-20")} aria-hidden>
+            <span className={cn("theme-preview w-full", `theme-preview-${theme}`, touch ? "h-24" : "h-20")} aria-hidden>
               <span className="theme-preview-panel theme-preview-sidebar" />
               <span className="theme-preview-panel theme-preview-card" />
               <span className="theme-preview-panel theme-preview-card theme-preview-card-2" />

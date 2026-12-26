@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { accessIssue, MANAGED_AGENTS, useAccess } from "@/stores/access";
 import { useUi } from "@/stores/ui";
 
@@ -52,7 +52,7 @@ function agentStateLabel(access: AgentAccess | undefined) {
 
 const DISMISS_KEY = "neuron.setupAgentsDismissed";
 
-function readDismissed(): boolean {
+export function readSetupDismissed(): boolean {
   try {
     return window.localStorage.getItem(DISMISS_KEY) === "1";
   } catch {
@@ -65,11 +65,11 @@ function readDismissed(): boolean {
  * Lists each managed agent with its status and the Install / Sign in action; disappears once all are ready
  * or when dismissed by the user.
  */
-export function SetupAgentsCard() {
+export function SetupAgentsCard({ onDismiss }: { onDismiss?: () => void } = {}) {
   const loaded = useAccess((s) => s.loaded);
   const loading = useAccess((s) => s.loading);
   const byAgent = useAccess((s) => s.byAgent);
-  const [dismissed, setDismissed] = useState(readDismissed);
+  const [dismissed, setDismissed] = useState(readSetupDismissed);
 
   useEffect(() => {
     if (!dismissed && !useAccess.getState().loaded) {
@@ -89,6 +89,7 @@ export function SetupAgentsCard() {
     } catch {
       /* storage unavailable */
     }
+    onDismiss?.();
   };
 
   if (dismissed || !loaded || !needsSetup) return null;
@@ -161,7 +162,7 @@ export function SetupAgentsCard() {
                 <AgentLogo agent={agent} size={18} className="shrink-0" />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="truncate text-sm font-medium text-foreground">
-                    {AGENTS[agent].label}
+                    {agentMeta(agent).label}
                   </span>
                   {agentStateLabel(access)}
                 </div>

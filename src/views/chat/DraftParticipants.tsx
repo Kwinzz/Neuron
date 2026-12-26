@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { GROUP_AGENTS, groupHandles, MAX_GROUP_MEMBERS } from "@/lib/group";
 import { effectiveEffort, pickModelChoice } from "@/lib/modelEffort";
-import { useDeviceProviders } from "@/stores/models";
+import { useDeviceProviders, useModels } from "@/stores/models";
 
 interface DraftParticipantsProps {
   /** The chat's agents; only one = ordinary chat. */
@@ -22,13 +22,18 @@ interface DraftParticipantsProps {
 /** New chat page: add agents to make it a group chat, and choose the model of each one. */
 export function DraftParticipants({ members, onChange, device }: DraftParticipantsProps) {
   const providers = useDeviceProviders(device);
+  const providersLoaded = useModels((s) => (device ? Boolean(s.remoteLoaded[device]) : s.loaded));
   const handles = groupHandles(members, providers);
   const containerRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
 
+  const usable = GROUP_AGENTS.filter((a) => providers.find((p) => p.agent === a)?.available ?? true);
+  // First launch with zero CLIs installed: don't invite building a dead group with uninstalled agents.
+  const noInstalledCli = providersLoaded && providers.length > 0 && usable.length === 0;
+
   const add = () => {
-    const usable = GROUP_AGENTS.filter((a) => providers.find((p) => p.agent === a)?.available ?? true);
-    const agent: AgentKind = usable.find((a) => !members.some((m) => m.agent === a)) ?? usable[0] ?? "claude_code";
+    const pool = usable.length > 0 ? usable : GROUP_AGENTS;
+    const agent: AgentKind = pool.find((a) => !members.some((m) => m.agent === a)) ?? pool[0] ?? "claude_code";
     onChange([...members, { agent, model: null, effort: null }]);
   };
   const set = (index: number, member: GroupMemberInput) =>
@@ -48,7 +53,15 @@ export function DraftParticipants({ members, onChange, device }: DraftParticipan
   };
 
   const addButton = members.length < MAX_GROUP_MEMBERS && (
-    <Button ref={addRef} type="button" variant="outline" size="lg" onClick={add}>
+    <Button
+      ref={addRef}
+      type="button"
+      variant="outline"
+      size="lg"
+      disabled={noInstalledCli}
+      title={noInstalledCli ? t("chat.groupNeedInstalledCli") : undefined}
+      onClick={add}
+    >
       <Plus aria-hidden />
       {t("chat.groupAddAgent")}
     </Button>

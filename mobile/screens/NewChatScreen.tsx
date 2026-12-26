@@ -28,29 +28,31 @@ export function NewChatScreen({ onPicked }: { onPicked: () => void }) {
 
   return (
     <div className="flex flex-col gap-6 px-4 pt-4 pb-6">
-      <section className="flex flex-col gap-2">
-        <h2 className="px-1 text-xs font-medium text-muted-foreground uppercase">{t("mobile.noProject")}</h2>
-        <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-          {hosts.map((host) => (
-            <li key={host.nodeId}>
-              <button
-                type="button"
-                disabled={!host.connected}
-                onClick={() => start(null, host.nodeId)}
-                className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-muted disabled:opacity-50"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm text-foreground">{t("mobile.chatOn", { name: host.name })}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {host.connected ? t("mobile.chatOnHint") : t("mobile.offline")}
+      {hosts.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="px-1 text-xs font-medium text-muted-foreground uppercase">{t("mobile.noProject")}</h2>
+          <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+            {hosts.map((host) => (
+              <li key={host.nodeId}>
+                <button
+                  type="button"
+                  disabled={!host.connected}
+                  onClick={() => start(null, host.nodeId)}
+                  className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left active:bg-muted disabled:opacity-50"
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm text-foreground">{t("mobile.chatOn", { name: host.name })}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {host.connected ? t("mobile.chatOnHint") : t("mobile.offline")}
+                    </span>
                   </span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <h2 className="px-1 text-xs font-medium text-muted-foreground uppercase">{t("mobile.projects")}</h2>

@@ -178,12 +178,17 @@
   padding: 0.45em 0.75em;
   text-align: left;
   border-bottom: 1px solid var(--border);
+  /* Override `.md-prose`'s `overflow-wrap: anywhere` so table columns scroll inside `.md-table`
+     instead of breaking short words mid-word ("Large / ur", "Stat / ut") on narrow screens. */
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .md-prose .md-table th {
   background-color: color-mix(in oklch, var(--muted) 50%, transparent);
   font-weight: 500;
   color: var(--muted-foreground);
+  white-space: nowrap;
 }
 
 .md-prose .md-table tbody tr:last-child td {

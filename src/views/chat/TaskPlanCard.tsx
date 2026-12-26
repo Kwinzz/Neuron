@@ -129,7 +129,7 @@ export const TaskPlanCard = memo(function TaskPlanCard({
         >
           <ChevronRight
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+              "size-4 shrink-0 origin-center text-muted-foreground transition-transform duration-150",
               open && "rotate-90",
             )}
           />

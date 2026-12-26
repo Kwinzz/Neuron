@@ -108,6 +108,14 @@ export function DraftChat({
     lastCheckedDeviceRef.current = aiDevice;
     let sanitizedLocal: ChatSettings | null = null;
     setSettings((cur) => {
+      const currentProvider = deviceProviders.find((p) => p.agent === cur.agent);
+      // Display an available built-in CLI if the default isn't installed, without overwriting the saved preference.
+      if (!agent && currentProvider && !currentProvider.available) {
+        const firstAvailable = deviceProviders.find((p) => p.available && GROUP_AGENTS.includes(p.agent));
+        if (firstAvailable) {
+          return { ...cur, agent: firstAvailable.agent, model: null, effort: null };
+        }
+      }
       if (cur.model !== null && !findModel(deviceProviders, cur.agent, cur.model)) {
         return { ...cur, model: null, effort: null };
       }

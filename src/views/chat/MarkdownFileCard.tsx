@@ -71,7 +71,7 @@ export const MarkdownFileCard = memo(function MarkdownFileCard({
         >
           <ChevronRight
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+              "size-4 shrink-0 origin-center text-muted-foreground transition-transform duration-150",
               open && "rotate-90",
             )}
           />
@@ -98,7 +98,19 @@ export const MarkdownFileCard = memo(function MarkdownFileCard({
                   type="button"
                   role="radio"
                   aria-checked={source === o.value}
+                  tabIndex={source === o.value ? 0 : -1}
                   onClick={() => setSource(o.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      const next = !source;
+                      setSource(next);
+                      const sibling = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                        `button:nth-child(${next ? 2 : 1})`,
+                      );
+                      sibling?.focus();
+                    }
+                  }}
                   className={cn(
                     "h-5 cursor-pointer rounded-[4px] px-1.5 text-[11px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50",
                     source === o.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",

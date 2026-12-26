@@ -41,7 +41,7 @@ import { DeviceBadge } from "@/components/ui/DeviceBadge";
 import { MOD_LABEL } from "@/components/ui/Kbd";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { type MessageKey, t } from "@/i18n";
-import { AGENT_ORDER, AGENTS } from "@/lib/agents";
+import { AGENT_ORDER, agentMeta } from "@/lib/agents";
 import { RENAME_CHAT_EVENT, setChatArchived, setChatPinned } from "@/lib/chatActions";
 import { readChatDefaults, setDefaultAgent } from "@/lib/chatDefaults";
 import { deviceOfProject, deviceOfThread } from "@/lib/deviceRouting";
@@ -173,7 +173,7 @@ function useCommands(): Command[] {
     [threadsMap],
   );
 
-  const defaultAgentLabel = (AGENTS[readChatDefaults().agent] ?? AGENTS.claude_code).label;
+  const defaultAgentLabel = agentMeta(readChatDefaults().agent).label;
 
   return useMemo(() => {
     const openThread = (id: string) => {
@@ -297,7 +297,7 @@ function useCommands(): Command[] {
     );
 
     for (const agent of AGENT_ORDER) {
-      const meta = AGENTS[agent];
+      const meta = agentMeta(agent);
       list.push({
         id: `thread:new:agent:${agent}`,
         group: t("shell.paletteGroupActions"),

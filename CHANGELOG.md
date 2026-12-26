@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Added
+- In a group, a line under your message tells who already got it and who will read it at the end of its turn.
+
 ### Fixed
+- First launch: no more duplicate "not installed" notice, no group with AIs that aren't installed, and a new chat opens
+  with an installed AI when the default one is missing.
+- Phone: tables no longer break words into columns of a few letters; theme previews can be seen; no empty frames.
 - In a group, a message you send while Claude is working reaches it between two steps: it no longer waits for the end of a
   long turn.
 

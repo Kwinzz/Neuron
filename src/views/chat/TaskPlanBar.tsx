@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { LiveTimer } from "@/components/ui/LiveTimer";
 import { t } from "@/i18n";
+import { IS_LINUX } from "@/lib/platform";
 import { useLive } from "@/stores/live";
 import { activePlanStep, EMPTY_PLAN, stepLabel } from "./taskPlanUtils";
 
@@ -26,7 +27,9 @@ export const TaskPlanBar = memo(function TaskPlanBar({
   const showTimer = task.status === "in_progress" && task.startedAt != null && task.endedAt == null;
 
   const scrollToPlan = () => {
-    document.getElementById(`task-plan-${threadId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    document
+      .getElementById(`task-plan-${threadId}`)
+      ?.scrollIntoView({ behavior: IS_LINUX ? "auto" : "smooth", block: "nearest" });
   };
 
   return (

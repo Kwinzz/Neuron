@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Pencil, SquareTerminal } from "lucide-react";
+import { Check, Clock, Pencil, SquareTerminal } from "lucide-react";
 import type { ChatItem } from "@/bindings/ChatItem";
 import { MessageAttachments } from "@/components/attachments/MessageAttachments";
 import { Markdown } from "@/components/markdown/Markdown";
@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { fillComposer } from "@/stores/drafts";
 import { useUi } from "@/stores/ui";
 import { CopyMessageButton } from "./CopyMessageButton";
+import type { GroupMessageDelivery } from "./group/messageDelivery";
 import { parseSlash } from "./slashText";
 import { t } from "@/i18n";
 
@@ -18,9 +19,16 @@ interface UserMessageProps {
   item: UserItem;
   threadId: string;
   isLastUser?: boolean;
+  /** In a group chat, shows whether active participants received this message live or queued it. */
+  delivery?: GroupMessageDelivery | null;
 }
 
-export const UserMessage = memo(function UserMessage({ item, threadId, isLastUser = false }: UserMessageProps) {
+export const UserMessage = memo(function UserMessage({
+  item,
+  threadId,
+  isLastUser = false,
+  delivery = null,
+}: UserMessageProps) {
   // « /usage », « /review … »: a discreet note instead of a message bubble.
   const slash = parseSlash(item.text);
   const from = item.from;
@@ -80,6 +88,33 @@ export const UserMessage = memo(function UserMessage({ item, threadId, isLastUse
             </Markdown>
           </div>
         )
+      )}
+      {delivery && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-group-delivery
+          className="mt-1.5 flex max-w-[85%] flex-wrap items-center justify-end gap-x-3 gap-y-0.5 text-xs text-muted-foreground animate-in fade-in-0 duration-150"
+        >
+          {delivery.delivered.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-ok">
+              <Check className="size-3 shrink-0" aria-hidden />
+              <span>{t("chat.groupDeliveredLive", { names: delivery.delivered.join(", ") })}</span>
+            </span>
+          )}
+          {delivery.waitingApproval.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-warn">
+              <Clock className="size-3 shrink-0" aria-hidden />
+              <span>{t("chat.groupQueuedApproval", { names: delivery.waitingApproval.join(", ") })}</span>
+            </span>
+          )}
+          {delivery.queued.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Clock className="size-3 shrink-0" aria-hidden />
+              <span>{t("chat.groupQueuedTurn", { names: delivery.queued.join(", ") })}</span>
+            </span>
+          )}
+        </div>
       )}
       {item.text && (
         <div className="mt-1 -mb-2 flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-data-[copied=true]:opacity-100">

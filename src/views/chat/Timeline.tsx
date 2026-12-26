@@ -33,6 +33,7 @@ import { TurnMarker } from "./TurnMarker";
 import { UserMessage } from "./UserMessage";
 import { GroupNotice } from "./group/GroupNotice";
 import { GroupPost } from "./group/GroupPost";
+import type { GroupMessageDelivery } from "./group/messageDelivery";
 import { useLive } from "@/stores/live";
 import { t } from "@/i18n";
 
@@ -102,6 +103,7 @@ const TimelineItem = memo(function TimelineItem({
   planActive,
   isLatestPlan,
   embedded,
+  delivery,
 }: {
   item: ChatItem;
   threadId: string;
@@ -114,10 +116,11 @@ const TimelineItem = memo(function TimelineItem({
   planActive: boolean;
   isLatestPlan: boolean;
   embedded: boolean;
+  delivery: GroupMessageDelivery | null;
 }) {
   switch (item.kind) {
     case "user":
-      return <UserMessage item={item} threadId={threadId} isLastUser={isLastUser} />;
+      return <UserMessage item={item} threadId={threadId} isLastUser={isLastUser} delivery={delivery} />;
     case "text":
       return <AssistantText item={item} fresh={fresh} threadId={threadId} embedded={embedded} />;
     case "thinking":
@@ -232,6 +235,7 @@ export const Timeline = memo(function Timeline({
   active,
   hidden = false,
   embedded = false,
+  groupDelivery = null,
 }: {
   items: ChatItem[];
   threadId: string;
@@ -241,6 +245,8 @@ export const Timeline = memo(function Timeline({
   hidden?: boolean;
   /** Part of a participant's work, shown inside a group chat: no plan card, no loading while scrolling. */
   embedded?: boolean;
+  /** Mid-turn delivery status for the latest user message in a group chat. */
+  groupDelivery?: GroupMessageDelivery | null;
 }) {
   // Items present at first render (history) don't animate; only what arrives afterwards does.
   const initial = useRef<Set<string> | null>(null);
@@ -504,6 +510,9 @@ export const Timeline = memo(function Timeline({
               planActive={active && item.kind === "task_plan" && item.id === meta.latestPlanItemId}
               isLatestPlan={item.kind === "task_plan" && item.id === meta.latestPlanItemId}
               embedded={embedded}
+              delivery={
+                item.kind === "user" && groupDelivery?.userItemId === item.id ? groupDelivery : null
+              }
             />
           </div>
         );

@@ -30,6 +30,23 @@ function openAppSettings() {
     .catch(() => undefined);
 }
 
+function InlineCodeText({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+          <code key={i} className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 /** Paired computers, and pairing a new one: QR code, pasted invitation, or a computer of this network + its code. */
 export function DevicesScreen() {
   const hosts = useDevices((s) => s.devices?.hosts ?? EMPTY);
@@ -115,37 +132,42 @@ export function DevicesScreen() {
     <div className="flex flex-col gap-6 p-4">
       <section className="flex flex-col gap-2">
         <h2 className="text-xs font-medium text-muted-foreground uppercase">{t("mobile.computers")}</h2>
-        {hosts.length === 0 && <p className="text-sm text-muted-foreground">{t("mobile.noComputers")}</p>}
-        <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-          {hosts.map((host) => (
-            <li key={host.nodeId} className="flex min-h-14 items-center gap-3 px-3">
-              <span
-                className={host.connected ? "size-2 rounded-full bg-ok" : "size-2 rounded-full bg-muted-foreground/40"}
-                aria-hidden
-              />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm">{host.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {host.connected ? t("mobile.connected") : t("mobile.offline")}
+        {hosts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("mobile.noComputers")}</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+            {hosts.map((host) => (
+              <li key={host.nodeId} className="flex min-h-14 items-center gap-3 px-3">
+                <span
+                  className={host.connected ? "size-2 rounded-full bg-ok" : "size-2 rounded-full bg-muted-foreground/40"}
+                  aria-hidden
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm">{host.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {host.connected ? t("mobile.connected") : t("mobile.offline")}
+                  </span>
                 </span>
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t("mobile.forget")}
-                onClick={() => void forget(host.nodeId, host.name)}
-              >
-                <Trash2 className="size-4" aria-hidden />
-              </Button>
-            </li>
-          ))}
-        </ul>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("mobile.forget")}
+                  onClick={() => void forget(host.nodeId, host.name)}
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="text-xs font-medium text-muted-foreground uppercase">{t("mobile.addComputer")}</h2>
-        <p className="text-xs text-muted-foreground">{t("mobile.addComputerHint")}</p>
+        <p className="text-xs text-muted-foreground">
+          <InlineCodeText text={t("mobile.addComputerHint")} />
+        </p>
         <Button type="button" size="lg" disabled={busy} onClick={() => void onScan()}>
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <QrCode className="size-4" aria-hidden />}
           <span>{t("mobile.scan")}</span>

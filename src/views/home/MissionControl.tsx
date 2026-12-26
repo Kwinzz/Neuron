@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { MANAGED_AGENTS, useAccess } from "@/stores/access";
 import { useDashboard } from "@/stores/dashboard";
 import { CacheCard } from "./CacheCard";
@@ -7,11 +7,12 @@ import { DashboardError } from "./DashboardError";
 import { QuotasCard } from "./QuotasCard";
 import { RecentThreadsCard } from "./RecentThreadsCard";
 import { SectionCards } from "./SectionCards";
-import { SetupAgentsCard } from "./SetupAgentsCard";
+import { readSetupDismissed, SetupAgentsCard } from "./SetupAgentsCard";
 import { StartChatCard } from "./StartChatCard";
 
 export function MissionControl() {
   const error = useDashboard((s) => s.error);
+  const [setupDismissed, setSetupDismissed] = useState(readSetupDismissed);
   const setupFirst = useAccess(
     (s) => s.loaded && !MANAGED_AGENTS.some((agent) => s.byAgent[agent]?.installed),
   );
@@ -27,13 +28,13 @@ export function MissionControl() {
       {error && <DashboardError message={error} />}
       {setupFirst ? (
         <>
-          <SetupAgentsCard />
-          <StartChatCard />
+          <SetupAgentsCard onDismiss={() => setSetupDismissed(true)} />
+          <StartChatCard hideAccessNotice={!setupDismissed} />
         </>
       ) : (
         <>
           <StartChatCard />
-          <SetupAgentsCard />
+          <SetupAgentsCard onDismiss={() => setSetupDismissed(true)} />
         </>
       )}
       <SectionCards />

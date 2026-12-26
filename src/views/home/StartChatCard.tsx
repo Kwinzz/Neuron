@@ -16,6 +16,7 @@ import { t } from "@/i18n";
 import { readChatDefaults, saveChatDefaults } from "@/lib/chatDefaults";
 import { startChatWithDevices, validateCrossDevice } from "@/lib/crossDevice";
 import { deviceOfProject } from "@/lib/deviceRouting";
+import { GROUP_AGENTS } from "@/lib/group";
 import { ipcErrorMessage } from "@/lib/ipc";
 import { sanitizeEffort } from "@/lib/modelEffort";
 import type { ChatSettings } from "@/lib/models";
@@ -41,7 +42,7 @@ const EMPTY_HOSTS: readonly RemoteHost[] = [];
  * Action-first top card on Accueil: compact prompt input (same agent/model/effort/permissions flow as DraftChat
  * plus a project picker) that creates and opens the chat on send, followed by up to 6 recent projects.
  */
-export function StartChatCard() {
+export function StartChatCard({ hideAccessNotice = false }: { hideAccessNotice?: boolean } = {}) {
   const navProjects = useNav((s) => s.projects);
   const navChats = useNav((s) => s.chats);
   const dashboardProjects = useDashboard((s) => s.snapshot?.projects);
@@ -89,6 +90,14 @@ export function StartChatCard() {
     lastCheckedDeviceRef.current = aiDevice;
     let sanitizedLocal: ChatSettings | null = null;
     setSettings((cur) => {
+      const currentProvider = deviceProviders.find((p) => p.agent === cur.agent);
+      // Display an available built-in CLI if the default isn't installed, without overwriting the saved preference.
+      if (currentProvider && !currentProvider.available) {
+        const firstAvailable = deviceProviders.find((p) => p.available && GROUP_AGENTS.includes(p.agent));
+        if (firstAvailable) {
+          return { ...cur, agent: firstAvailable.agent, model: null, effort: null };
+        }
+      }
       if (cur.model !== null && !findModel(deviceProviders, cur.agent, cur.model)) {
         return { ...cur, model: null, effort: null };
       }
@@ -223,7 +232,9 @@ export function StartChatCard() {
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4">
-        {aiDevice === null && <AgentAccessNotice agent={settings.agent} className="mb-0 max-w-none" />}
+        {aiDevice === null && !hideAccessNotice && (
+          <AgentAccessNotice agent={settings.agent} className="mb-0 max-w-none" />
+        )}
         <div className="flex flex-col rounded-xl border bg-background transition-colors duration-150 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
           <textarea
             ref={textareaRef}
