@@ -820,7 +820,9 @@ async fn an_agent_joins_a_group_under_way_and_reads_what_was_said() {
     b.state.groups.send_user(&id, "@Codex ton avis ?", Vec::new(), None).await.unwrap();
     b.until(&id, GroupPhase::Done).await;
     let read = b.received(AgentKind::Codex).remove(0);
-    assert!(read.contains("bonjour le chat") && read.contains("claude 0") && read.contains("ton avis"), "{read}");
+    let (old, new) = read.split_once("---").unwrap();
+    assert!(old.contains("bonjour le chat") && old.contains("claude 0"), "{read}");
+    assert!(new.contains("ton avis") && !new.contains("bonjour le chat"), "{read}");
 
     // The first agent learns once that it is in a group.
     for _ in 0..2 {

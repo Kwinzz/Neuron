@@ -1003,7 +1003,11 @@ impl Rooms {
         self.room(group).await?.schedule.members.push(joined);
         self.group_of.insert(member.to_string(), Some(group.to_string()));
         let text = crate::tr!("@{handle} rejoint le groupe.", "@{handle} joined the group.");
-        self.notice(group, GroupNoticeLevel::Info, None, &text).await
+        self.notice(group, GroupNoticeLevel::Info, None, &text).await?;
+        if let Some(m) = self.room(group).await?.schedule.members.iter_mut().find(|m| m.id == member) {
+            m.joined_at = Some(m.last_other);
+        }
+        Ok(())
     }
 
     /// Looks after the groups that work 24/7: nobody waits for long, whatever happens.
@@ -1206,6 +1210,7 @@ impl Rooms {
     async fn deliver(&mut self, group: &str, member: &str, wake: Wake) -> AppResult<()> {
         let room = self.room(group).await?;
         let Some(m) = room.schedule.member(member) else { return Ok(()) };
+        let joined_at = m.joined_at;
         let (seen, turn, max) = (m.seen, m.turns + 1, room.schedule.max_turns);
         let minutes = room.work_until.map_or(0, |until| (until - now_ms()).max(0) / 60_000 + 1);
         let answered: Vec<String> =
@@ -1239,7 +1244,19 @@ impl Rooms {
             called.then_some(Caller::Asks(author.handle.as_str()))
         });
         let caller = caller.or_else(|| (!answered.is_empty()).then(|| Caller::Answers(answered.join(", "))));
-        let mut text = message_for(&handle, &messages, &tasks, wake, (turn, max), caller);
+        let before = joined_at.map_or(0, |at| messages.iter().filter(|m| m.seq <= at).count());
+        let (old, new) = messages.split_at(before);
+        let mut text = message_for(&handle, new, &tasks, wake, (turn, max), caller);
+        if !old.is_empty() {
+            let said: Vec<String> = old.iter().map(quoted).collect();
+            text = crate::tr!(
+                "Tu viens de rejoindre cette conversation. Voici ce qui s'y est dit avant toi, **pour information \
+                 seulement** : c'est déjà traité, n'y réponds pas.\n\n{}\n\n---\n\n{text}",
+                "You have just joined this conversation. Here is what was said before you, **for information only**: it \
+                 is already dealt with, don't answer it.\n\n{}\n\n---\n\n{text}",
+                said.join("\n\n")
+            );
+        }
         if let Some(work) = work {
             let windows = self.quotas(group).await?;
             let quotas: Vec<String> = names

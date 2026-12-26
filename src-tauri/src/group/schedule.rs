@@ -76,6 +76,8 @@ pub struct Member {
     pub benched: bool,
     /// Subscription used up: what it must do waits.
     pub resting: bool,
+    /// Position of the message that announced it, until its first turn: what came before was for the others.
+    pub joined_at: Option<i64>,
     /// Reads its message at the end of its turn: it finished the last task handed out by that one.
     reports_to: Option<String>,
     /// Colleagues that mentioned it and wait for its answer.
@@ -107,6 +109,7 @@ impl Member {
             running: false,
             benched: false,
             resting: false,
+            joined_at: None,
             reports_to: None,
             owes: Vec::new(),
             answered_by: Vec::new(),
@@ -239,6 +242,7 @@ impl Schedule {
         if let Some(m) = self.member_mut(id) {
             m.running = true;
             m.turns += 1;
+            m.joined_at = None;
             m.wake = None;
             m.answered_by.clear();
             m.seen_before = Some(std::mem::replace(&mut m.seen, latest));
