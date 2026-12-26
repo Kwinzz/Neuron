@@ -5,9 +5,12 @@ use super::*;
 use crate::agents::events::{DeltaChannel, TokenUsage};
 use crate::agents::registry::AgentRegistry;
 use crate::agents::{AdapterEvent, AgentAdapter, SessionCommand, SessionHandle, SessionSpec};
-use crate::commands::groups::{GroupMemberInput, NewGroupChatInput, create_group_chat_inner};
+use crate::commands::groups::{
+    GroupMemberInput, NewGroupChatInput, add_group_members_inner, create_group_chat_inner, set_group_nonstop_inner,
+};
 use crate::commands::threads as cmd;
 use crate::db::chat::ChatItem;
+use crate::db::groups::GroupRestReason;
 use crate::events::HeadlessSink;
 use crate::group::tool::{GroupToolInput, run};
 use crate::state::{AppPaths, AppState};
@@ -20,6 +23,8 @@ enum Act {
     Fail(&'static str),
     /// Works until it is stopped.
     Hang,
+    /// Asks for an approval, and says what came back.
+    Ask,
 }
 
 /// `(agent, message received, how many it had before)`.
@@ -78,7 +83,22 @@ impl AgentAdapter for Fake {
                             }
                             Act::Fail(error) => tx.send(end(Some(error.into()))),
                             Act::Hang => Ok(()),
+                            Act::Ask => tx.send(AdapterEvent::PermissionRequest {
+                                request_id: uuid::Uuid::new_v4().to_string(),
+                                tool_name: "Bash".into(),
+                                description: "rm -rf".into(),
+                                input: Value::Null,
+                                tool_use_id: None,
+                            }),
                         }
+                    }
+                    SessionCommand::Permission(decision) => {
+                        let _ = tx.send(AdapterEvent::BlockCompleted {
+                            item_id: uuid::Uuid::new_v4().to_string(),
+                            channel: DeltaChannel::Text,
+                            text: format!("{} {}", decision.allow, decision.message.unwrap_or_default()),
+                        });
+                        tx.send(end(None))
                     }
                     SessionCommand::Interrupt => tx.send(end(None)),
                     SessionCommand::Shutdown => break,
@@ -147,6 +167,7 @@ impl Bench {
             plan_auto_approve: false,
             prompt: Some(prompt.into()),
             attachments: Vec::new(),
+            nonstop: None,
         };
         create_group_chat_inner(&self.state, input).await.unwrap().id
     }
@@ -719,4 +740,224 @@ async fn an_ordinary_chat_knows_a_message_comes_from_another_chat() {
     let received = b.received(AgentKind::Codex);
     assert!(!received[0].contains("IA d'un autre chat"), "{}", received[0]);
     assert!(received[1].contains("IA d'un autre chat") && !received[1].contains("projet"), "{}", received[1]);
+}
+
+fn joining(agent: AgentKind) -> Vec<GroupMemberInput> {
+    vec![GroupMemberInput { agent, model: None, effort: None }]
+}
+
+fn nonstop(mode: GroupNonstopMode, goal: &str) -> GroupNonstopInput {
+    GroupNonstopInput { mode, goal: Some(goal.into()).filter(|g: &String| !g.is_empty()), quota_limit: None }
+}
+
+impl Bench {
+    /// An ordinary chat of one agent.
+    async fn solo(&self, agent: AgentKind, prompt: &str) -> String {
+        let input = cmd::NewThreadInput {
+            agent,
+            cwd: Some(self.dir.display().to_string()),
+            model: None,
+            effort: None,
+            permission_mode: None,
+            plan_auto_approve: false,
+            title: None,
+            project_id: None,
+            prompt: Some(prompt.into()),
+            attachments: Vec::new(),
+            workspace: None,
+        };
+        let id = cmd::create_thread_inner(&self.state, input).await.unwrap().id;
+        for _ in 0..500 {
+            if self.status(&id).await == ThreadStatus::Done && !self.state.agents.is_busy(&id) {
+                return id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the chat never ended");
+    }
+
+    async fn settle<F: Fn(&GroupState) -> bool>(&self, id: &str, what: &str, ok: F) -> GroupState {
+        for _ in 0..500 {
+            let state = self.group(id).await;
+            if ok(&state) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never {what}: {:?}\n{:?}", self.group(id).await, self.history(id).await);
+    }
+
+    async fn use_up(&self, agent: AgentKind, utilization: f64, resets_in: i64) {
+        let windows = [crate::agents::RateLimitWindow {
+            window: "five_hour".into(),
+            utilization,
+            resets_at: Some(now_ms() + resets_in),
+            group: None,
+            models: Vec::new(),
+        }];
+        self.state.db.call(move |c| providers::store_live_windows(c, agent, &windows, now_ms())).await.unwrap();
+    }
+
+    fn tick(&self) {
+        self.state.groups.tx.send(Cmd::Tick).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_joins_a_group_under_way_and_reads_what_was_said() {
+    let b = bench(|kind, _, n| Act::Say(format!("{} {n}", name(kind))));
+    let id = b.solo(AgentKind::ClaudeCode, "bonjour le chat").await;
+    let chat = add_group_members_inner(&b.state, id.clone(), joining(AgentKind::Codex)).await.unwrap();
+    assert_eq!(chat.id, id);
+    let group = chat.group.unwrap();
+    assert_eq!(group.members.iter().map(|m| m.handle.as_str()).collect::<Vec<_>>(), ["Claude", "Codex"]);
+    // The same conversation, told by its participant.
+    assert_eq!(b.posts(&id).await, [("Claude".to_string(), "claude 0".to_string())]);
+    let history = b.history(&id).await;
+    assert!(history.iter().any(|i| matches!(i, ChatItem::User { text, .. } if text == "bonjour le chat")));
+    assert!(b.received(AgentKind::Codex).is_empty(), "it waits to be asked");
+
+    b.state.groups.send_user(&id, "@Codex ton avis ?", Vec::new(), None).await.unwrap();
+    b.until(&id, GroupPhase::Done).await;
+    let read = b.received(AgentKind::Codex).remove(0);
+    assert!(read.contains("bonjour le chat") && read.contains("claude 0") && read.contains("ton avis"), "{read}");
+
+    // The first agent learns once that it is in a group.
+    for _ in 0..2 {
+        b.state.groups.send_user(&id, "@Claude et toi ?", Vec::new(), None).await.unwrap();
+        b.until(&id, GroupPhase::Done).await;
+    }
+    let read = b.received(AgentKind::ClaudeCode);
+    assert!(read[1].contains("neuron_group") && !read[2].contains("neuron_group"), "{read:?}");
+
+    // Twice the same model: another name. Never more than four.
+    let chat = add_group_members_inner(&b.state, id.clone(), joining(AgentKind::Codex)).await.unwrap();
+    assert_eq!(chat.group.unwrap().members[2].handle, "Codex-2");
+    let two = [joining(AgentKind::Codex), joining(AgentKind::Codex)].concat();
+    assert!(add_group_members_inner(&b.state, id.clone(), two).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_at_work_does_not_become_a_group() {
+    let b = bench(|_, _, _| Act::Hang);
+    let input = |prompt: &str| cmd::NewThreadInput {
+        agent: AgentKind::ClaudeCode,
+        cwd: Some(b.dir.display().to_string()),
+        model: None,
+        effort: None,
+        permission_mode: None,
+        plan_auto_approve: false,
+        title: None,
+        project_id: None,
+        prompt: Some(prompt.into()),
+        attachments: Vec::new(),
+        workspace: None,
+    };
+    let id = cmd::create_thread_inner(&b.state, input("travaille")).await.unwrap().id;
+    assert!(add_group_members_inner(&b.state, id.clone(), joining(AgentKind::Codex)).await.is_err());
+    let chat = b.state.db.call(move |c| threads::get(c, &id)).await.unwrap().unwrap();
+    assert!(chat.group.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn working_around_the_clock_starts_pauses_goes_on_and_stops() {
+    let b = bench(|_, _, _| Act::Slow("fini".into()));
+    let id = b.solo(AgentKind::ClaudeCode, "bonjour").await;
+    let set = |mode, goal| set_group_nonstop_inner(&b.state, id.clone(), nonstop(mode, goal));
+    let group = set(GroupNonstopMode::On, "corriger tous les bugs").await.unwrap().group.unwrap();
+    assert_eq!(group.members.len(), 1);
+    assert_eq!(group.nonstop.as_ref().map(|n| (n.paused, n.quota_limit)), Some((false, 95)));
+    // No tool used: the round found nothing, the next one waits a little, and the group is still at it.
+    let state = b.settle(&id, "resting", |g| g.members[0].rest.is_some()).await;
+    assert_eq!(state.phase, GroupPhase::Running);
+    assert_eq!(state.members[0].rest.unwrap().reason, GroupRestReason::Idle);
+    assert_eq!(b.status(&id).await, ThreadStatus::Running);
+    let read = b.received(AgentKind::ClaudeCode);
+    assert_eq!(read.len(), 2);
+    assert!(read[1].contains("corriger tous les bugs"));
+
+    // Another goal doesn't wait for the end of the rest.
+    set(GroupNonstopMode::On, "écrire la doc").await.unwrap();
+    b.settle(&id, "on the new goal", |_| b.received(AgentKind::ClaudeCode).len() == 3).await;
+    assert!(b.received(AgentKind::ClaudeCode)[2].contains("écrire la doc"));
+    b.settle(&id, "resting", |g| g.members[0].rest.is_some()).await;
+
+    let group = set(GroupNonstopMode::Paused, "").await.unwrap().group.unwrap();
+    assert!(group.nonstop.is_some_and(|n| n.paused && n.goal == "écrire la doc"));
+    b.until(&id, GroupPhase::Stopped).await;
+    b.tick();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(b.received(AgentKind::ClaudeCode).len(), 3, "paused: nobody works");
+
+    b.state.groups.resume(&id, None).await.unwrap();
+    b.settle(&id, "back at work", |g| g.nonstop.as_ref().is_some_and(|n| !n.paused)).await;
+    b.settle(&id, "resting again", |g| g.members[0].rest.is_some()).await;
+    assert!(b.received(AgentKind::ClaudeCode).len() > 3);
+
+    cmd::stop_thread_inner(&b.state, id.clone()).await.unwrap();
+    let state = b.until(&id, GroupPhase::Stopped).await;
+    assert!(state.nonstop.is_none());
+    assert_ne!(b.status(&id).await, ThreadStatus::Running);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_used_up_its_quota_rests_and_leaves_its_tasks() {
+    let b = bench(|_, _, _| Act::Slow("fini".into()));
+    let id = b.create("bonjour").await;
+    b.until(&id, GroupPhase::Done).await;
+    let gid = id.clone();
+    let codex = b.group(&id).await.members[2].thread_id.clone();
+    let owner = codex.clone();
+    b.state.db.call(move |c| groups::add_task(c, &gid, "tests", Some(&owner), &[], None, now_ms())).await.unwrap();
+    b.use_up(AgentKind::Codex, 0.97, 3_600_000).await;
+    let before = b.received(AgentKind::Codex).len();
+    set_group_nonstop_inner(&b.state, id.clone(), nonstop(GroupNonstopMode::On, "avancer")).await.unwrap();
+    let state =
+        b.settle(&id, "resting", |g| g.members[2].rest.is_some_and(|r| r.reason == GroupRestReason::Quota)).await;
+    assert_eq!(state.tasks[0].owner, None, "its task is for the others");
+    b.settle(&id, "the others at work", |_| b.received(AgentKind::ClaudeCode).last().unwrap().contains("avancer"))
+        .await;
+    assert_eq!(b.received(AgentKind::Codex).len(), before);
+
+    // The window reset: back at work.
+    b.use_up(AgentKind::Codex, 0.0, 3_600_000).await;
+    b.state.groups.tasks_changed(&id, Some(codex.clone()), None);
+    let gid = id.clone();
+    b.state.db.call(move |c| groups::add_task(c, &gid, "suite", Some(&codex), &[], None, now_ms())).await.unwrap();
+    b.state.groups.tasks_changed(&id, None, None);
+    b.settle(&id, "back", |_| b.received(AgentKind::Codex).len() > before).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn working_around_the_clock_goes_on_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!("neuron-group-{}", uuid::Uuid::new_v4().simple()));
+    let hang: Script = Arc::new(|_, _, _| Act::Hang);
+    let (state, received) = open(&dir, hang);
+    let b = Bench { dir: dir.clone(), state, received };
+    let id = b.create("bonjour").await;
+    set_group_nonstop_inner(&b.state, id.clone(), nonstop(GroupNonstopMode::On, "avancer")).await.unwrap();
+    b.settle(&id, "at work", |g| g.phase == GroupPhase::Running).await;
+    let (state, received) = open(&dir, Arc::new(|_, _, _| Act::Slow("suite".into())));
+    let again = Bench { dir: dir.join("unused"), state, received };
+    again.tick();
+    again.settle(&id, "at work again", |_| !again.received(AgentKind::ClaudeCode).is_empty()).await;
+    assert!(again.received(AgentKind::ClaudeCode)[0].contains("avancer"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_waits_all_night_for_an_approval() {
+    let b = bench(|_, _, n| if n == 1 { Act::Ask } else { Act::Slow("fini".into()) });
+    let id = b.solo(AgentKind::ClaudeCode, "bonjour").await;
+    set_group_nonstop_inner(&b.state, id.clone(), nonstop(GroupNonstopMode::On, "avancer")).await.unwrap();
+    for _ in 0..500 {
+        if b.status(&id).await == ThreadStatus::AwaitingApproval {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(b.status(&id).await, ThreadStatus::AwaitingApproval);
+    b.tick();
+    b.settle(&id, "refused", |g| g.members[0].rest.is_some()).await;
+    let said = b.posts(&id).await;
+    assert!(said.iter().any(|(_, t)| t.starts_with("false") && t.contains("absent")), "{said:?}");
 }

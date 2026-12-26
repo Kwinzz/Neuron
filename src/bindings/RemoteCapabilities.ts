@@ -24,4 +24,8 @@ eventFilter: boolean,
 /**
  * Whether a paired device can start a group chat on this host.
  */
-groupChats: boolean, };
+groupChats: boolean, 
+/**
+ * Whether it can add AIs to a chat and make a group work 24/7.
+ */
+groupNonstop: boolean, };

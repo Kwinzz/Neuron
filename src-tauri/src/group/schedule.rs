@@ -74,6 +74,8 @@ pub struct Member {
     pub running: bool,
     /// Failed or stopped: left alone until the user speaks or resumes it.
     pub benched: bool,
+    /// Subscription used up: what it must do waits.
+    pub resting: bool,
     /// Reads its message at the end of its turn: it finished the last task handed out by that one.
     reports_to: Option<String>,
     /// Colleagues that mentioned it and wait for its answer.
@@ -104,6 +106,7 @@ impl Member {
             wake: None,
             running: false,
             benched: false,
+            resting: false,
             reports_to: None,
             owes: Vec::new(),
             answered_by: Vec::new(),
@@ -149,11 +152,13 @@ pub struct Schedule {
     shared: bool,
     /// Stopped by the user, or not resumed since Neuron started: nobody starts by itself.
     pub held: bool,
+    /// 24/7 work: no turn limit.
+    pub endless: bool,
 }
 
 impl Schedule {
     pub fn new(members: Vec<Member>, max_turns: u32) -> Self {
-        Self { members, max_turns, round_seq: 0, shared: true, held: true }
+        Self { members, max_turns, round_seq: 0, shared: true, held: true, endless: false }
     }
 
     pub fn member(&self, id: &str) -> Option<&Member> {
@@ -371,6 +376,27 @@ impl Schedule {
         true
     }
 
+    /// 24/7 work starts: whoever failed or was stopped is available again.
+    pub fn unhold(&mut self) {
+        self.held = false;
+        for m in &mut self.members {
+            m.benched = false;
+        }
+    }
+
+    /// 24/7 work: this one, idle, looks for something to do.
+    pub fn look_for_work(&mut self, id: &str) {
+        if let Some(m) = self.member_mut(id).filter(|m| !m.running && !m.benched) {
+            m.wake = m.wake.or(Some(Wake::Round));
+        }
+    }
+
+    pub fn set_resting(&mut self, id: &str, resting: bool) {
+        if let Some(m) = self.member_mut(id) {
+            m.resting = resting;
+        }
+    }
+
     /// Position to save for a participant: an interrupted turn is handed its messages again after a restart.
     pub fn saved_seen(m: &Member) -> i64 {
         if m.running { m.seen_before.unwrap_or(m.seen) } else { m.seen }
@@ -423,11 +449,11 @@ impl Schedule {
                 m.wake = Some(Wake::Task);
             }
         }
-        let max = self.max_turns;
+        let max = if self.endless { 0 } else { self.max_turns };
         let ready: Vec<_> = self
             .members
             .iter()
-            .filter(|m| !m.running && (max == 0 || m.turns < max))
+            .filter(|m| !m.running && !m.resting && (max == 0 || m.turns < max))
             .filter_map(|m| m.wake.map(|w| (m.id.clone(), w)))
             .collect();
         if !ready.is_empty() {

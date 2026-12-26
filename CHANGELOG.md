@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 ## [Unreleased]
 
 ### Added
+- Add AIs to a conversation under way, up to four. An ordinary chat becomes a group and keeps its conversation; the AI
+  already there keeps its memory of it.
+- 24/7 mode, for one AI or several, with a goal: they share the work and go on by themselves until you pause or stop
+  them. An AI rests when its subscription reaches the limit you choose and comes back at the reset; the others take over
+  its tasks. Failures are tried again, unanswered requests are refused after a while, and the work resumes when Neuron
+  restarts. On Windows, the PC doesn't fall asleep meanwhile.
+- A short name is enough to call an AI: `@Luna` for GPT-6-Luna.
 - In a group, a line under your message tells who already got it and who will read it at the end of its turn.
 
 ### Fixed

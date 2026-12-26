@@ -92,7 +92,9 @@ function isMention(word: string, targets: readonly MentionTarget[]): boolean {
   const alias = /^([a-z]+)(?:-(\d+))?$/.exec(name);
   const agent = alias?.[1] ? ALIASES[alias[1]] : undefined;
   const nth = Number(alias?.[2] ?? 1);
-  return agent !== undefined && nth >= 1 && targets.filter((m) => m.agent === agent).length >= nth;
+  if (agent !== undefined && nth >= 1 && targets.filter((m) => m.agent === agent).length >= nth) return true;
+  // « Luna » for « GPT-6-Luna ».
+  return /^\p{L}{3,}$/u.test(name) && targets.some(({ handle }) => handle.toLowerCase().split("-").includes(name));
 }
 
 /** Where `text` mentions a participant or everyone (same rules as `names::mentions` in Rust). */

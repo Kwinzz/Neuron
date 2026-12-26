@@ -92,6 +92,66 @@ pub enum GroupDelivery {
     Waiting,
 }
 
+/// Why a participant of a group working around the clock isn't at work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum GroupRestReason {
+    /// Its subscription reached the limit: back at the reset.
+    Quota,
+    /// It failed: tried again later.
+    Error,
+    /// It found nothing to do: asked again later.
+    Idle,
+}
+text_enum!(GroupRestReason { Quota = "quota", Error = "error", Idle = "idle" } default Idle);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GroupRest {
+    pub reason: GroupRestReason,
+    /// When it goes back to work (Unix ms).
+    #[ts(type = "number")]
+    pub until: i64,
+}
+
+/// 24/7 work: the group never stops by itself, except while quotas are used up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GroupNonstop {
+    pub paused: bool,
+    #[ts(type = "number")]
+    pub since: i64,
+    pub goal: String,
+    /// Percentage of a subscription window from which a participant rests until its reset.
+    pub quota_limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum GroupNonstopMode {
+    On,
+    Paused,
+    Off,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GroupNonstopInput {
+    pub mode: GroupNonstopMode,
+    /// `None`: unchanged (the last message of the user when there was none).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub quota_limit: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -108,6 +168,10 @@ pub struct GroupMember {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<GroupDelivery>,
+    /// 24/7 work, and it isn't working right now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rest: Option<GroupRest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -143,6 +207,8 @@ pub struct GroupState {
     /// Continuous work: a new round starts whenever there is nothing left to do, until then (Unix ms).
     #[ts(type = "number | null")]
     pub work_until: Option<i64>,
+    /// 24/7 work, on or paused.
+    pub nonstop: Option<GroupNonstop>,
     /// In order; the first one coordinates.
     pub members: Vec<GroupMember>,
     pub tasks: Vec<GroupTask>,
@@ -237,7 +303,7 @@ pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>>
         .optional()?;
     let Some((phase, max_turns, work_until)) = head else { return Ok(None) };
     let mut stmt = conn.prepare_cached(
-        "SELECT m.thread_id, m.handle, t.agent, t.model, t.effort, t.status, m.turns
+        "SELECT m.thread_id, m.handle, t.agent, t.model, t.effort, t.status, m.turns, m.rest_reason, m.rest_until
          FROM group_members m JOIN threads t ON t.id = m.thread_id
          WHERE m.group_id = ?1 ORDER BY m.position",
     )?;
@@ -252,6 +318,10 @@ pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>>
                 status: r.get(5)?,
                 turns: r.get(6)?,
                 delivery: None,
+                rest: match r.get::<_, Option<String>>(7)? {
+                    Some(reason) => Some(GroupRest { reason: GroupRestReason::parse(&reason), until: r.get(8)? }),
+                    None => None,
+                },
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -259,6 +329,7 @@ pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>>
         phase: GroupPhase::parse(&phase),
         max_turns,
         work_until,
+        nonstop: nonstop(conn, group_id)?,
         members,
         tasks: tasks(conn, group_id)?,
     }))
@@ -315,10 +386,18 @@ pub fn head(conn: &Connection, group_id: &str) -> AppResult<Option<(GroupPhase, 
         .optional()?)
 }
 
-pub fn save_member(conn: &Connection, thread_id: &str, seen_seq: i64, turns: u32, wake: u8) -> AppResult<()> {
+pub fn save_member(
+    conn: &Connection,
+    thread_id: &str,
+    seen_seq: i64,
+    turns: u32,
+    wake: u8,
+    rest: Option<GroupRest>,
+) -> AppResult<()> {
     conn.execute(
-        "UPDATE group_members SET seen_seq = ?2, turns = ?3, wake = ?4 WHERE thread_id = ?1",
-        params![thread_id, seen_seq, turns, wake],
+        "UPDATE group_members SET seen_seq = ?2, turns = ?3, wake = ?4, rest_reason = ?5, rest_until = ?6
+         WHERE thread_id = ?1",
+        params![thread_id, seen_seq, turns, wake, rest.map(|r| r.reason.as_str()), rest.map_or(0, |r| r.until)],
     )?;
     Ok(())
 }
@@ -350,6 +429,171 @@ pub fn set_work_until(conn: &Connection, group_id: &str, until: Option<i64>) -> 
     Ok(())
 }
 
+pub fn nonstop(conn: &Connection, group_id: &str) -> AppResult<Option<GroupNonstop>> {
+    Ok(conn
+        .query_row(
+            "SELECT nonstop, COALESCE(nonstop_since, 0), goal, quota_limit FROM group_chats
+             WHERE thread_id = ?1 AND nonstop != 0",
+            [group_id],
+            |r| {
+                Ok(GroupNonstop {
+                    paused: r.get::<_, u8>(0)? == 2,
+                    since: r.get(1)?,
+                    goal: r.get(2)?,
+                    quota_limit: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// `None`: off (the goal and the limit are kept for the next time).
+pub fn set_nonstop(conn: &Connection, group_id: &str, nonstop: Option<&GroupNonstop>) -> AppResult<()> {
+    match nonstop {
+        Some(n) => conn.execute(
+            "UPDATE group_chats SET nonstop = ?2, nonstop_since = ?3, goal = ?4, quota_limit = ?5, work_until = NULL
+             WHERE thread_id = ?1",
+            params![group_id, if n.paused { 2 } else { 1 }, n.since, n.goal, n.quota_limit],
+        )?,
+        None => conn.execute("UPDATE group_chats SET nonstop = 0 WHERE thread_id = ?1", [group_id])?,
+    };
+    Ok(())
+}
+
+/// Goal and limit of the last 24/7 work.
+pub fn last_nonstop(conn: &Connection, group_id: &str) -> AppResult<(String, u32)> {
+    Ok(conn.query_row("SELECT goal, quota_limit FROM group_chats WHERE thread_id = ?1", [group_id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?)
+}
+
+/// Groups that must be at work now.
+pub fn nonstop_ids(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT g.thread_id FROM group_chats g JOIN threads t ON t.id = g.thread_id
+         WHERE g.nonstop = 1 AND t.deleted_at IS NULL",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether this participant still has to be told that it is in a group; told from now on.
+pub fn take_unbriefed(conn: &Connection, member_id: &str) -> AppResult<bool> {
+    Ok(conn.execute("UPDATE group_members SET briefed = 1 WHERE thread_id = ?1 AND briefed = 0", [member_id])? > 0)
+}
+
+/// Gives back the unfinished tasks of a participant that is away. Returns how many.
+pub fn release_tasks(conn: &Connection, group_id: &str, member_id: &str, now: i64) -> AppResult<usize> {
+    Ok(conn.execute(
+        "UPDATE group_tasks SET status = 'open', owner = NULL, nudged = 0, updated_at = ?3
+         WHERE group_id = ?1 AND owner = ?2 AND status != 'done'",
+        params![group_id, member_id, now],
+    )?)
+}
+
+/// Adds a participant after the others, with the last messages of the conversation to read.
+pub fn join(conn: &Connection, group_id: &str, thread_id: &str, base: &str) -> AppResult<String> {
+    const READS: i64 = 25;
+    let rows = member_rows(conn, group_id)?;
+    let taken: Vec<String> = rows.iter().map(|r| r.handle.clone()).collect();
+    let handle = crate::group::names::free_name(base, &taken);
+    let position: usize = conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM group_members WHERE group_id = ?1",
+        [group_id],
+        |r| r.get::<_, i64>(0).map(|n| n as usize),
+    )?;
+    add_member(conn, group_id, thread_id, position, &handle)?;
+    conn.execute(
+        "UPDATE group_members SET seen_seq = COALESCE((
+             SELECT seq FROM messages WHERE thread_id = ?2 AND role IN ('user', 'assistant', 'group_notice')
+             ORDER BY seq DESC LIMIT 1 OFFSET ?3), 0)
+         WHERE thread_id = ?1",
+        params![thread_id, group_id, READS],
+    )?;
+    crate::db::threads::rename(conn, thread_id, &handle)?;
+    Ok(handle)
+}
+
+/// Turns an ordinary chat into a group: `member_id`, a new hidden chat, takes over its agent, session, steps and usage;
+/// the chat keeps its id and shows the same conversation (the user's messages, the answer of each turn and the work
+/// behind it).
+pub fn convert(conn: &mut Connection, chat_id: &str, member_id: &str, handle: &str, now: i64) -> AppResult<()> {
+    let max_turns = crate::app_settings::load(conn)?.group_chat.max_turns;
+    let tx = conn.transaction()?;
+    let columns: Vec<String> = tx
+        .prepare("SELECT name FROM pragma_table_info('threads')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let values: Vec<&str> = columns
+        .iter()
+        .map(|c| match c.as_str() {
+            "id" => "?1",
+            "group_id" => "?2",
+            "title" => "?3",
+            "pinned_at" | "archived_at" => "NULL",
+            other => other,
+        })
+        .collect();
+    tx.execute(
+        &format!(
+            "INSERT INTO threads ({}) SELECT {} FROM threads WHERE id = ?2",
+            columns.join(", "),
+            values.join(", ")
+        ),
+        params![member_id, chat_id, handle],
+    )?;
+    for table in ["messages", "tool_calls", "token_usage", "thread_subagents"] {
+        tx.execute(&format!("UPDATE {table} SET thread_id = ?1 WHERE thread_id = ?2"), params![member_id, chat_id])?;
+    }
+    // Its model, session and plan are now its participant's.
+    tx.execute(
+        "UPDATE threads SET model = NULL, effort = NULL, session_ref = NULL, task_plan_json = NULL WHERE id = ?1",
+        [chat_id],
+    )?;
+    create(&tx, chat_id, max_turns)?;
+    add_member(&tx, chat_id, member_id, 0, handle)?;
+
+    let author = author(&tx, member_id)?;
+    let rows: Vec<(i64, String, String, Option<String>, i64)> = tx
+        .prepare("SELECT seq, role, content, meta_json, created_at FROM messages WHERE thread_id = ?1 ORDER BY seq")?
+        .query_map([member_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    let end = chat::next_seq(&tx, member_id)?;
+    let is_user = |role: &str, text: &str| {
+        role == "user" && crate::agents::claude::parser::parse_task_notifications(text).is_empty()
+    };
+    let mut starts: Vec<usize> = (0..rows.len()).filter(|i| is_user(&rows[*i].1, &rows[*i].2)).collect();
+    if starts.first() != Some(&0) && !rows.is_empty() {
+        starts.insert(0, 0);
+    }
+    for (k, &start) in starts.iter().enumerate() {
+        let (seq, role, text, meta, ts) = &rows[start];
+        let stop = starts.get(k + 1).copied().unwrap_or(rows.len());
+        let mut from = *seq;
+        if is_user(role, text) {
+            let meta: Option<Value> = meta.as_deref().and_then(|m| serde_json::from_str(m).ok());
+            chat::insert_message(&tx, &uuid::Uuid::new_v4().to_string(), chat_id, "user", text, meta.as_ref(), *ts)?;
+            from += 1;
+        }
+        let answer = rows[start..stop].iter().rfind(|r| r.1 == "assistant" && !r.2.trim().is_empty());
+        let to = rows.get(stop).map_or(end, |r| r.0) - 1;
+        let work = turn_work(&tx, member_id, from, to)?;
+        if answer.is_none() && work.tools == 0 {
+            continue;
+        }
+        let text = answer.map(|r| crate::agents::summary::strip_marker(&r.2).trim().to_string()).unwrap_or_default();
+        insert_post(&tx, chat_id, &author, &text, Some(&work), answer.map_or(*ts, |r| r.4))?;
+    }
+    let seen = chat::next_seq(&tx, chat_id)? - 1;
+    tx.execute(
+        "UPDATE group_members SET published_seq = ?2, seen_seq = ?3, briefed = 0 WHERE thread_id = ?1",
+        params![member_id, end - 1, seen],
+    )?;
+    tx.execute("UPDATE threads SET updated_at = ?2 WHERE id = ?1", params![chat_id, now])?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// At startup no agent runs: groups that were working wait for the user to resume them.
 pub fn pause_interrupted(conn: &Connection) -> AppResult<usize> {
     Ok(conn.execute("UPDATE group_chats SET phase = 'paused' WHERE phase = 'running'", [])?)
@@ -358,6 +602,7 @@ pub fn pause_interrupted(conn: &Connection) -> AppResult<usize> {
 /// A deleted group no longer works; restored, it can be resumed.
 pub fn pause(conn: &Connection, group_id: &str) -> AppResult<()> {
     conn.execute("UPDATE group_chats SET phase = 'paused' WHERE thread_id = ?1 AND phase = 'running'", [group_id])?;
+    conn.execute("UPDATE group_chats SET nonstop = 2 WHERE thread_id = ?1 AND nonstop = 1", [group_id])?;
     Ok(())
 }
 
@@ -479,21 +724,24 @@ pub fn take_output(conn: &Connection, member_id: &str) -> AppResult<TurnOutput> 
     };
     let text = last("assistant")?.unwrap_or_default();
     let error = last("error")?;
+    let work = turn_work(conn, member_id, from + 1, to)?;
+    conn.execute("UPDATE group_members SET published_seq = ?2 WHERE thread_id = ?1", params![member_id, to])?;
+    Ok(TurnOutput { text, error, work: Some(work) })
+}
+
+/// Tools used and files changed in this range of a participant's timeline (inclusive).
+fn turn_work(conn: &Connection, member_id: &str, from_seq: i64, to_seq: i64) -> AppResult<GroupWork> {
     let mut tools = 0u32;
     let mut files = std::collections::HashSet::new();
-    {
-        let mut stmt =
-            conn.prepare_cached("SELECT changes_json FROM tool_calls WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3")?;
-        let rows = stmt.query_map(params![member_id, from, to], |r| r.get::<_, Option<String>>(0))?;
-        for row in rows {
-            tools += 1;
-            let changes: Vec<Value> = row?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-            files.extend(changes.iter().filter_map(|c| c.get("path").and_then(Value::as_str)).map(str::to_string));
-        }
+    let mut stmt =
+        conn.prepare_cached("SELECT changes_json FROM tool_calls WHERE thread_id = ?1 AND seq >= ?2 AND seq <= ?3")?;
+    let rows = stmt.query_map(params![member_id, from_seq, to_seq], |r| r.get::<_, Option<String>>(0))?;
+    for row in rows {
+        tools += 1;
+        let changes: Vec<Value> = row?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        files.extend(changes.iter().filter_map(|c| c.get("path").and_then(Value::as_str)).map(str::to_string));
     }
-    conn.execute("UPDATE group_members SET published_seq = ?2 WHERE thread_id = ?1", params![member_id, to])?;
-    let work = GroupWork { from_seq: from + 1, to_seq: to, tools, files: files.len() as u32 };
-    Ok(TurnOutput { text, error, work: Some(work) })
+    Ok(GroupWork { from_seq, to_seq, tools, files: files.len() as u32 })
 }
 
 /// The steps behind a message of the group: tools, thinking and intermediate texts, without the message itself.

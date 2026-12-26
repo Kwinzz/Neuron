@@ -10,7 +10,7 @@ use crate::app_settings::GROUP_TURNS;
 use crate::attachments::Attachment;
 use crate::commands::threads::{NewThreadInput, insert_thread};
 use crate::db::chat::ChatItem;
-use crate::db::groups;
+use crate::db::groups::{self, GroupNonstopInput, GroupNonstopMode};
 use crate::db::threads::{self, ThreadSummary};
 use crate::error::{AppError, AppResult};
 use crate::group::names;
@@ -39,21 +39,137 @@ pub struct NewGroupChatInput {
     pub prompt: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// Work around the clock from the start (then a single agent is enough).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub nonstop: Option<GroupNonstopInput>,
 }
 
-pub(crate) async fn create_group_chat_inner(state: &Shared, input: NewGroupChatInput) -> AppResult<ThreadSummary> {
-    if !crate::group::MEMBERS.contains(&input.members.len()) {
-        return Err(AppError::Invalid(crate::tr!(
-            "un chat de groupe réunit 2 à 4 agents",
-            "a group chat gathers 2 to 4 agents"
-        )));
-    }
-    if input.members.iter().any(|m| m.agent == AgentKind::Generic) {
+fn no_generic(members: &[GroupMemberInput]) -> AppResult<()> {
+    if members.iter().any(|m| m.agent == AgentKind::Generic) {
         return Err(AppError::Invalid(crate::tr!(
             "les CLI génériques ne peuvent pas rejoindre un chat de groupe",
             "generic CLIs cannot join a group chat"
         )));
     }
+    Ok(())
+}
+
+async fn summary(state: &AppState, id: String) -> AppResult<ThreadSummary> {
+    state.db.call(move |c| threads::get(c, &id)?.ok_or_else(|| AppError::NotFound(format!("chat {id}")))).await
+}
+
+/// The chat as a group: an ordinary one becomes a group of one (between two turns only).
+async fn as_group(state: &Shared, thread_id: &str) -> AppResult<ThreadSummary> {
+    let chat = summary(state, thread_id.to_string()).await?;
+    if chat.group.is_some() {
+        return Ok(chat);
+    }
+    if chat.group_id.is_some() || chat.agent == AgentKind::Generic || chat.workspace.is_some() {
+        return Err(AppError::Invalid(crate::tr!(
+            "ce chat ne peut pas devenir un chat de groupe",
+            "this chat cannot become a group chat"
+        )));
+    }
+    if chat.status.is_active() || state.agents.is_busy(thread_id) {
+        return Err(AppError::Invalid(crate::tr!(
+            "l'IA travaille : attends la fin de son tour, ou arrête-la",
+            "the AI is working: wait for the end of its turn, or stop it"
+        )));
+    }
+    let catalog = crate::agents::catalog::known().await;
+    let handle = names::model_name(&catalog, chat.agent, chat.model.as_deref());
+    // Its CLI session goes on from the hidden chat.
+    state.agents.shutdown(thread_id);
+    let (id, member) = (thread_id.to_string(), uuid::Uuid::new_v4().to_string());
+    state.db.call(move |c| groups::convert(c, &id, &member, &handle, crate::util::now_ms())).await?;
+    state.groups.forgotten(thread_id).await?;
+    summary(state, thread_id.to_string()).await
+}
+
+pub(crate) async fn add_group_members_inner(
+    state: &Shared,
+    thread_id: String,
+    members: Vec<GroupMemberInput>,
+) -> AppResult<ThreadSummary> {
+    no_generic(&members)?;
+    let chat = summary(state, thread_id.clone()).await?;
+    let present = chat.group.as_ref().map_or(1, |g| g.members.len());
+    if members.is_empty() || present + members.len() > *crate::group::MEMBERS.end() {
+        return Err(AppError::Invalid(crate::tr!(
+            "un chat de groupe réunit 4 IA au maximum",
+            "a group chat gathers at most 4 AIs"
+        )));
+    }
+    let chat = as_group(state, &thread_id).await?;
+    let catalog = crate::agents::catalog::known().await;
+    for m in members {
+        let base = names::model_name(&catalog, m.agent, m.model.as_deref());
+        let input = NewThreadInput {
+            agent: m.agent,
+            cwd: chat.cwd.clone(),
+            model: m.model,
+            effort: m.effort,
+            permission_mode: Some(chat.permission_mode.clone()),
+            plan_auto_approve: chat.plan_auto_approve,
+            title: Some(base.clone()),
+            project_id: chat.project_id.clone(),
+            prompt: None,
+            attachments: Vec::new(),
+            workspace: None,
+        };
+        let member = insert_thread(state, input, Some(thread_id.clone())).await?.id;
+        if let Err(err) = state.groups.join(&thread_id, &member, &base).await {
+            let id = member.clone();
+            state.db.call(move |c| threads::delete(c, &id)).await?;
+            return Err(err);
+        }
+    }
+    summary(state, thread_id).await
+}
+
+/// Add agents to a conversation under way; an ordinary chat becomes a group.
+#[tauri::command]
+pub async fn add_group_members(
+    state: State<'_, Shared>,
+    thread_id: String,
+    members: Vec<GroupMemberInput>,
+) -> AppResult<ThreadSummary> {
+    add_group_members_inner(&state, thread_id, members).await
+}
+
+pub(crate) async fn set_group_nonstop_inner(
+    state: &Shared,
+    thread_id: String,
+    input: GroupNonstopInput,
+) -> AppResult<ThreadSummary> {
+    if input.mode == GroupNonstopMode::On {
+        as_group(state, &thread_id).await?;
+    }
+    state.groups.nonstop(&thread_id, input).await?;
+    summary(state, thread_id).await
+}
+
+/// 24/7 work: on, paused or off.
+#[tauri::command]
+pub async fn set_group_nonstop(
+    state: State<'_, Shared>,
+    thread_id: String,
+    input: GroupNonstopInput,
+) -> AppResult<ThreadSummary> {
+    set_group_nonstop_inner(&state, thread_id, input).await
+}
+
+pub(crate) async fn create_group_chat_inner(state: &Shared, input: NewGroupChatInput) -> AppResult<ThreadSummary> {
+    let nonstop = input.nonstop.clone().filter(|n| n.mode == GroupNonstopMode::On);
+    let alone = nonstop.is_some() && input.members.len() == 1;
+    if !alone && !crate::group::MEMBERS.contains(&input.members.len()) {
+        return Err(AppError::Invalid(crate::tr!(
+            "un chat de groupe réunit 2 à 4 agents",
+            "a group chat gathers 2 to 4 agents"
+        )));
+    }
+    no_generic(&input.members)?;
     let root = crate::attachments::root(&state.paths.data_dir);
     let attachments = crate::attachments::validate(&root, &input.attachments)?;
     let catalog = crate::agents::catalog::known().await;
@@ -101,6 +217,9 @@ pub(crate) async fn create_group_chat_inner(state: &Shared, input: NewGroupChatI
     let prompt = input.prompt.unwrap_or_default();
     if !prompt.trim().is_empty() || !attachments.is_empty() {
         state.groups.send_user(&id, &prompt, attachments, None).await?;
+    }
+    if let Some(nonstop) = nonstop {
+        state.groups.nonstop(&id, nonstop).await?;
     }
     state.db.call(move |c| threads::get(c, &id)?.ok_or_else(|| AppError::NotFound(id.clone()))).await
 }

@@ -486,6 +486,11 @@ impl AgentRegistry {
         self.lock().contains_key(thread_id)
     }
 
+    /// It works, or waits for the user.
+    pub fn is_busy(&self, thread_id: &str) -> bool {
+        self.lock().get(thread_id).is_some_and(|s| s.busy || !s.pending.is_empty() || !s.bg_tasks.is_empty())
+    }
+
     pub fn running_ids(&self) -> Vec<String> {
         self.lock().keys().cloned().collect()
     }
@@ -1068,6 +1073,36 @@ impl AgentRegistry {
             let _ = session.inject.send(AdapterEvent::Status { status, detail });
         }
         Ok(())
+    }
+
+    /// Refuses everything a chat waits for, with the reason given to its agent. Returns how many requests.
+    pub fn refuse_pending(&self, events: &dyn EventSink, thread_id: &str, reason: &str) -> usize {
+        let refused: Vec<String> = {
+            let mut sessions = self.lock();
+            let Some(session) = sessions.get_mut(thread_id) else { return 0 };
+            let pending: Vec<_> = session.pending.drain().collect();
+            if !pending.is_empty() {
+                // Before the answers: an agent that ends its turn at once must not look at work again.
+                let _ = session.inject.send(AdapterEvent::Status { status: ThreadStatus::Thinking, detail: None });
+            }
+            let mut ids = Vec::new();
+            for (request_id, PendingPermission { input, .. }) in pending {
+                let _ = session.commands.send(SessionCommand::Permission(PermissionDecision {
+                    request_id: request_id.clone(),
+                    allow: false,
+                    input,
+                    message: Some(reason.to_string()),
+                    mode: None,
+                }));
+                ids.push(request_id);
+            }
+            ids
+        };
+        let count = refused.len();
+        for request_id in refused {
+            emit_event(events, thread_id, AgentEvent::PermissionResolved { request_id, allow: false });
+        }
+        count
     }
 
     /// Switch a running session's permission mode (and/or `plan_auto_approve`) without restarting it.

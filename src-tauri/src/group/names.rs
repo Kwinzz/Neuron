@@ -115,7 +115,7 @@ pub fn mentions(text: &str, members: &[Named]) -> Vec<String> {
     found
 }
 
-/// Who `name` stands for: a full name, everyone, the start of a name (`opus`), or the usual names of the agents
+/// Who `name` stands for: a full name, everyone, the start of a name (`opus`), a word of it (`luna`), or the usual names of the agents
 /// (`claude`, `chatgpt`, `gemini-2` = the second one).
 fn named(name: &str, members: &[Named]) -> Vec<String> {
     let name = name.to_lowercase();
@@ -145,7 +145,12 @@ fn named(name: &str, members: &[Named]) -> Vec<String> {
         };
         members.iter().filter(|m| m.agent == agent).nth(nth)
     };
-    one(exact.or_else(start).or_else(alias)).unwrap_or_default()
+    // « Luna » for « GPT-6-Luna ».
+    let part = || {
+        let word = name.chars().count() >= 3 && name.chars().all(char::is_alphabetic);
+        members.iter().find(|m| word && m.handle.to_lowercase().split('-').any(|p| p == name))
+    };
+    one(exact.or_else(start).or_else(alias).or_else(part)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -207,6 +212,7 @@ mod tests {
         // Shortened, or by the agent's usual name.
         assert_eq!(m("@opus puis @gemini"), ["a", "d"]);
         assert_eq!(m("@Claude, @claude-2 et @chatgpt"), ["a", "b", "c"]);
+        assert_eq!(m("@Luna et @neon, à vous"), ["c", "d"]);
         assert_eq!(m("@tous on y va").len(), 4);
         assert!(m("npm i @codex/sdk, moi@codex.fr, `@claude`, @types/node, @codex.com, @claude-3").is_empty());
     }

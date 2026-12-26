@@ -10,6 +10,7 @@ function group(...statuses: ThreadStatus[]): GroupState {
     phase: "running",
     maxTurns: 6,
     workUntil: null,
+    nonstop: null,
     tasks: [],
     members: statuses.map((status, i) => ({
       threadId: `m${i}`,
@@ -57,6 +58,7 @@ test("finds mentions like the backend", () => {
   ];
   const found = (text: string) => findMentions(text, targets).map(({ start, end }) => text.slice(start, end));
   assert.deepEqual(found("@opus-5.6, vois avec @Opus-5.6-2 et @GPT-6-Luna."), ["@opus-5.6", "@Opus-5.6-2", "@GPT-6-Luna"]);
+  assert.deepEqual(found("@Luna, à toi"), ["@Luna"]);
   assert.deepEqual(found("@Tous (@claude-2, @opus)"), ["@Tous", "@claude-2", "@opus"]);
   assert.deepEqual(found("@codex/sdk moi@codex.fr @types/node @codex.com @claude-3 @gemini"), []);
 });

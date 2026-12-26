@@ -46,6 +46,8 @@ import type { MemoryInfo } from "@/bindings/MemoryInfo";
 import type { MessageHit } from "@/bindings/MessageHit";
 import type { ProjectContextFile } from "@/bindings/ProjectContextFile";
 import type { ProjectOverview } from "@/bindings/ProjectOverview";
+import type { GroupMemberInput } from "@/bindings/GroupMemberInput";
+import type { GroupNonstopInput } from "@/bindings/GroupNonstopInput";
 import type { NewGroupChatInput } from "@/bindings/NewGroupChatInput";
 import type { NewThreadInput } from "@/bindings/NewThreadInput";
 import type { ProviderCatalog } from "@/bindings/ProviderCatalog";
@@ -357,6 +359,12 @@ export const ipc = {
   /** Continuous work for `minutes` (`null`: off): the group starts another round whenever it has nothing left to do. */
   setGroupWork: (threadId: string, minutes: number | null) =>
     call<void>(deviceOfThread(threadId), "set_group_work", { threadId, minutes }),
+  /** Adds AIs to a conversation under way. An ordinary chat becomes a group: same id, same conversation. */
+  addGroupMembers: (threadId: string, members: GroupMemberInput[]) =>
+    callThread(deviceOfThread(threadId), "add_group_members", { threadId, members }),
+  /** 24/7 work: on (also resumes, or changes the goal / limit), paused, off. An ordinary chat becomes a group of one. */
+  setGroupNonstop: (threadId: string, input: GroupNonstopInput) =>
+    callThread(deviceOfThread(threadId), "set_group_nonstop", { threadId, input }),
   /** What a participant did behind one of its messages. */
   groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
     call<ChatItem[]>(deviceOfThread(memberId), "get_group_work", { memberId, fromSeq, toSeq }),

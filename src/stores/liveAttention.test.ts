@@ -120,6 +120,7 @@ test("preserveGroupDelivery keeps live-only delivery across DB refresh while act
     phase: "running",
     maxTurns: 6,
     workUntil: null,
+    nonstop: null,
     members: [
       { threadId: "m1", handle: "Haiku", agent: "claude_code", model: null, effort: null, status: "running", turns: 1, delivery: "live" },
       { threadId: "m2", handle: "Gemini", agent: "antigravity", model: null, effort: null, status: "thinking", turns: 1, delivery: "waiting" },
@@ -131,6 +132,7 @@ test("preserveGroupDelivery keeps live-only delivery across DB refresh while act
     phase: "running",
     maxTurns: 6,
     workUntil: null,
+    nonstop: null,
     members: [
       // Still active on same turn -> preserve live
       { threadId: "m1", handle: "Haiku", agent: "claude_code", model: null, effort: null, status: "thinking", turns: 1 },

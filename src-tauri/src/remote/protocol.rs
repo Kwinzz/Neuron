@@ -100,6 +100,9 @@ pub struct RemoteCapabilities {
     /// Whether a paired device can start a group chat on this host.
     #[serde(default)]
     pub group_chats: bool,
+    /// Whether it can add AIs to a chat and make a group work 24/7.
+    #[serde(default)]
+    pub group_nonstop: bool,
 }
 
 /// Kind of device requesting to pair as a client.
