@@ -81,6 +81,17 @@ pub enum GroupNoticeLevel {
     Error,
 }
 
+/// What became of the user's last message for a participant that was already at work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum GroupDelivery {
+    /// Handed over during its turn; not answered yet.
+    Live,
+    /// Waits for the end of its turn.
+    Waiting,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -93,6 +104,10 @@ pub struct GroupMember {
     pub status: ThreadStatus,
     /// Turns taken since the user's last message.
     pub turns: u32,
+    /// Only in the state sent while the group works; absent when there is nothing to tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery: Option<GroupDelivery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -236,6 +251,7 @@ pub fn state(conn: &Connection, group_id: &str) -> AppResult<Option<GroupState>>
                 effort: r.get(4)?,
                 status: r.get(5)?,
                 turns: r.get(6)?,
+                delivery: None,
             })
         })?
         .collect::<Result<_, _>>()?;

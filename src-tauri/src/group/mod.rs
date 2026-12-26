@@ -338,8 +338,13 @@ impl Rooms {
                 if ok { self.advance(&group).await } else { Ok(()) }
             }
             Cmd::CatchUp { member, reply } => {
-                let _ = reply.send(self.catch_up(&member).await);
-                Ok(())
+                let news = self.catch_up(&member).await;
+                let read = news.as_ref().is_ok_and(|list| !list.is_empty());
+                let _ = reply.send(news);
+                match self.group(&member).await? {
+                    Some(group) if read => self.show(&group).await,
+                    _ => Ok(()),
+                }
             }
             Cmd::Tasks { group, assigned, report } => {
                 let room = self.room(&group).await?;
@@ -947,8 +952,11 @@ impl Rooms {
                 })
                 .await?
         };
-        let Some(state) = state else { return Ok(()) };
+        let Some(mut state) = state else { return Ok(()) };
         let room = self.room(group).await?;
+        for m in &mut state.members {
+            m.delivery = room.schedule.delivery(&m.thread_id);
+        }
         room.status = Some(status.clone());
         let changed = room.shown.as_ref() != Some(&state);
         room.shown = Some(state.clone());

@@ -9,6 +9,7 @@
 //! - An agent out of turns waits: the group pauses when nobody else can go on.
 
 use crate::agents::events::AgentKind;
+use crate::db::groups::GroupDelivery;
 
 /// Why a participant must take a turn. Stored in `group_members.wake` (0: nothing to do).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +261,16 @@ impl Schedule {
         }
     }
 
+    /// What became of the user's last message, for a participant that was at work when it came.
+    pub fn delivery(&self, id: &str) -> Option<GroupDelivery> {
+        let m = self.member(id).filter(|m| m.running && m.asked_at == self.round_seq)?;
+        if m.asked_at > m.seen {
+            Some(GroupDelivery::Waiting)
+        } else {
+            (m.asked_at > m.handed && m.last_post < m.asked_at).then_some(GroupDelivery::Live)
+        }
+    }
+
     /// `busy`: participants with an unfinished task. The others have nothing to be reminded of.
     pub fn tasks_left(&mut self, busy: &[String]) {
         for m in self.members.iter_mut().filter(|m| m.wake == Some(Wake::Task) && !busy.contains(&m.id)) {
@@ -482,12 +493,17 @@ mod tests {
             let mut s = trio(6);
             s.user_message(1, &["a".into()]);
             go(&mut s, 1);
+            assert_eq!(s.delivery("a"), None, "its turn is about that message");
             s.user_message(2, &["a".into()]);
+            assert_eq!(s.delivery("a"), Some(GroupDelivery::Waiting));
             s.caught_up("a", 2);
+            assert_eq!(s.delivery("a"), Some(GroupDelivery::Live));
             if lost {
                 s.missed("a", 2);
+                assert_eq!(s.delivery("a"), Some(GroupDelivery::Waiting));
             }
             s.post(3, Some("a"), &[]);
+            assert_eq!(s.delivery("a"), lost.then_some(GroupDelivery::Waiting));
             s.ended("a", TurnEnd::Answered);
             if lost {
                 assert_eq!(go(&mut s, 3), ["a"]);
