@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { GroupState } from "../bindings/GroupState.ts";
 import type { ThreadStatus } from "../bindings/ThreadStatus.ts";
 import {
   type Attention,
   attentionFor,
   clearThreadAttention,
   didSummaryAdvance,
+  preserveGroupDelivery,
   reconcileAttentionOnHydrate,
   reconcileAttentionOnStatus,
 } from "./liveAttention.ts";
@@ -111,4 +113,38 @@ test("didSummaryAdvance detects snapshots newer than the last live event", () =>
     ),
     true,
   );
+});
+
+test("preserveGroupDelivery keeps live-only delivery across DB refresh while active on same turn", () => {
+  const prev: GroupState = {
+    phase: "running",
+    maxTurns: 6,
+    workUntil: null,
+    members: [
+      { threadId: "m1", handle: "Haiku", agent: "claude_code", model: null, effort: null, status: "running", turns: 1, delivery: "live" },
+      { threadId: "m2", handle: "Gemini", agent: "antigravity", model: null, effort: null, status: "thinking", turns: 1, delivery: "waiting" },
+      { threadId: "m3", handle: "Codex", agent: "codex", model: null, effort: null, status: "running", turns: 1, delivery: "waiting" },
+    ],
+    tasks: [],
+  };
+  const dbSnapshot: GroupState = {
+    phase: "running",
+    maxTurns: 6,
+    workUntil: null,
+    members: [
+      // Still active on same turn -> preserve live
+      { threadId: "m1", handle: "Haiku", agent: "claude_code", model: null, effort: null, status: "thinking", turns: 1 },
+      // Finished -> drop delivery
+      { threadId: "m2", handle: "Gemini", agent: "antigravity", model: null, effort: null, status: "done", turns: 1 },
+      // Advanced to next turn -> drop stale delivery
+      { threadId: "m3", handle: "Codex", agent: "codex", model: null, effort: null, status: "running", turns: 2 },
+    ],
+    tasks: [],
+  };
+  const merged = preserveGroupDelivery(dbSnapshot, prev);
+  assert.equal(merged?.members[0]?.delivery, "live");
+  assert.equal(merged?.members[1]?.delivery, undefined);
+  assert.equal(merged?.members[2]?.delivery, undefined);
+  // If snapshot already carries delivery, return it untouched.
+  assert.equal(preserveGroupDelivery(prev, prev), prev);
 });

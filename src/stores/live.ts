@@ -19,6 +19,7 @@ import {
   attentionFor,
   clearThreadAttention,
   didSummaryAdvance,
+  preserveGroupDelivery,
   reconcileAttentionOnHydrate,
   reconcileAttentionOnStatus,
 } from "./liveAttention";
@@ -113,6 +114,7 @@ function fromSummary(s: ThreadSummary, previous?: LiveThread): LiveThread {
   const samePhase = previous !== undefined && statusMeta(previous.status).active === active;
   return {
     ...s,
+    group: samePhase && active ? preserveGroupDelivery(s.group, previous?.group) : s.group,
     planAutoApprove: s.planAutoApprove ?? false,
     taskPlan: s.taskPlan ?? [],
     detail: samePhase ? previous.detail : null,

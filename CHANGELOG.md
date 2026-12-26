@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 ### Fixed
 - First launch: no more duplicate "not installed" notice, no group with AIs that aren't installed, and a new chat opens
   with an installed AI when the default one is missing.
+- Settings: every section can be reached in a small window (Devices, Notifications and Updates were cut off).
+- A project of a computer with another version of Neuron no longer crashes the context view.
 - Phone: tables no longer break words into columns of a few letters; theme previews can be seen; no empty frames.
 - In a group, a message you send while Claude is working reaches it between two steps: it no longer waits for the end of a
   long turn.

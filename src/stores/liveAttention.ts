@@ -1,3 +1,4 @@
+import type { GroupState } from "../bindings/GroupState.ts";
 import type { ThreadStatus } from "../bindings/ThreadStatus.ts";
 
 /** Why a background thread wants attention. */
@@ -86,4 +87,28 @@ export function didSummaryAdvance(
   if (summary.updatedAt > prev.lastEventAt) return true;
   if (summary.updatedAt < prev.lastEventAt) return false;
   return summary.status !== prev.status || summary.tokens !== prev.tokens;
+}
+
+/**
+ * DB snapshots (`list_threads` / `get_thread`) never carry the live-only `GroupMember.delivery` flag
+ * (only `GroupStateChanged` events populate it). Preserve it across a same-phase refresh while each
+ * member stays active on the same turn so periodic nav reloads don't erase the indicator mid-turn.
+ */
+export function preserveGroupDelivery(
+  next: GroupState | null,
+  previous: GroupState | null | undefined,
+): GroupState | null {
+  if (!next || !previous) return next;
+  if (next.members.some((m) => m.delivery !== undefined)) return next;
+  if (!previous.members.some((m) => m.delivery !== undefined)) return next;
+  let changed = false;
+  const members = next.members.map((m) => {
+    const prev = previous.members.find((p) => p.threadId === m.threadId);
+    if (prev?.delivery !== undefined && isActiveStatus(m.status) && prev.turns === m.turns) {
+      changed = true;
+      return { ...m, delivery: prev.delivery };
+    }
+    return m;
+  });
+  return changed ? { ...next, members } : next;
 }

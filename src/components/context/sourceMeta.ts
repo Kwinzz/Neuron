@@ -16,6 +16,10 @@ const SOURCE_LABEL: Record<ContextSourceKind, MessageKey> = {
   memory: "project.ctxSourceMemory",
 };
 
+export function sourceIcon(kind: ContextSourceKind): LucideIcon {
+  return SOURCE_ICON[kind] ?? FileText;
+}
+
 export function sourceLabel(kind: ContextSourceKind): string {
-  return t(SOURCE_LABEL[kind]);
+  return t(SOURCE_LABEL[kind] ?? "project.ctxSourceFile");
 }

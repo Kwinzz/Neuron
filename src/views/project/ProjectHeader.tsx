@@ -46,6 +46,7 @@ export function ProjectHeader({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const renameBtnRef = useRef<HTMLButtonElement>(null);
   const settledRef = useRef(false);
 
   useEffect(() => {
@@ -75,15 +76,21 @@ export function ProjectHeader({
     await renameProject(projectId, trimmed);
   };
 
+  const restoreRenameFocus = () => {
+    requestAnimationFrame(() => renameBtnRef.current?.focus({ preventScroll: true }));
+  };
+
   const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
       void commit();
+      restoreRenameFocus();
     } else if (e.key === "Escape") {
       e.preventDefault();
       settledRef.current = true;
       setEditing(false);
+      restoreRenameFocus();
     }
   };
 
@@ -118,6 +125,7 @@ export function ProjectHeader({
                   ) : project ? (
                     <h1 className="min-w-0 truncate text-lg leading-tight font-semibold text-foreground">
                       <button
+                        ref={renameBtnRef}
                         type="button"
                         title={t("project.rename")}
                         onClick={startEdit}

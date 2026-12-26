@@ -46,7 +46,12 @@ export function DraftContextPreview({ projectId }: DraftContextPreviewProps) {
       .projectOverview(projectId)
       .then((overview) => {
         if (!cancelled) {
-          setState({ projectId, status: "ok", bundle: overview.preview });
+          const preview = overview?.preview;
+          if (preview && Array.isArray(preview.sources) && typeof preview.markdown === "string") {
+            setState({ projectId, status: "ok", bundle: preview });
+          } else {
+            setState({ projectId, status: "error" });
+          }
         }
       })
       .catch(() => {

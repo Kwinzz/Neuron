@@ -2,14 +2,14 @@ import type { ContextSource } from "@/bindings/ContextSource";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { SOURCE_ICON, sourceLabel } from "./sourceMeta";
+import { sourceIcon, sourceLabel } from "./sourceMeta";
 
 interface SourceBadgeProps {
   source: ContextSource;
 }
 
 export function SourceBadge({ source }: SourceBadgeProps) {
-  const Icon = SOURCE_ICON[source.kind];
+  const Icon = sourceIcon(source.kind);
   const typeLabel = sourceLabel(source.kind);
   const ariaLabel = source.detail
     ? t("project.ctxSourceAriaDetail", { type: typeLabel, label: source.label, detail: source.detail })

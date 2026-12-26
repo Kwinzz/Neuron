@@ -106,7 +106,7 @@ export function DeviceAccessCard() {
       </CardHeader>
 
       <CardContent className="flex min-w-0 flex-col gap-4">
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-col gap-2 @lg/settings:flex-row @lg/settings:items-center @lg/settings:justify-between @lg/settings:gap-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <Label htmlFor="devices-device-name" className="leading-snug text-foreground">
               {t("settings.devicesNameLabel")}
@@ -124,7 +124,7 @@ export function DeviceAccessCard() {
             onChange={(e) => setNameDraft(e.target.value)}
             onBlur={() => void commitName()}
             onKeyDown={handleNameKeyDown}
-            className="sm:w-56 sm:shrink-0"
+            className="@lg/settings:w-56 @lg/settings:shrink-0"
           />
         </div>
 

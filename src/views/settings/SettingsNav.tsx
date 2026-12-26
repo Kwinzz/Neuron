@@ -37,7 +37,7 @@ export function SettingsNav({ active, onSelect }: SettingsNavProps) {
       aria-label={t("settings.navLabel")}
       className="min-w-0 @3xl/settings:sticky @3xl/settings:top-4 @3xl/settings:self-start"
     >
-      <ul className="flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] @3xl/settings:flex-col @3xl/settings:overflow-visible @3xl/settings:pb-0">
+      <ul className="flex flex-wrap gap-1 @3xl/settings:flex-col @3xl/settings:flex-nowrap">
         {SETTINGS_SECTIONS.map((item) => {
           const Icon = item.icon;
           const isActive = item.id === active;

@@ -230,7 +230,9 @@ export function ContextEditor({
 
   const lineCount = draft.length === 0 ? 0 : draft.split("\n").length;
   const charCount = draft.length;
-  const previewSourceCount = preview?.sources.length ?? 0;
+  const validPreview =
+    preview && Array.isArray(preview.sources) && typeof preview.markdown === "string" ? preview : undefined;
+  const previewSourceCount = validPreview?.sources.length ?? 0;
   const showEditor = viewMode === "edit" || viewMode === "split";
   const showPreview = viewMode === "preview" || viewMode === "split";
 
@@ -420,7 +422,7 @@ export function ContextEditor({
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-              {preview && (
+              {validPreview && (
                 <span className="font-mono tabular-nums">
                   {t("project.sourceCount", { n: previewSourceCount })}
                 </span>
@@ -434,15 +436,15 @@ export function ContextEditor({
         </CollapsibleTrigger>
 
         <CollapsibleContent className="min-h-0 overflow-y-auto [overflow-anchor:none] border-t p-4">
-          {previewLoading && !preview ? (
+          {previewLoading && !validPreview ? (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-5 w-48" />
               <Skeleton className="h-32 w-full rounded-lg" />
             </div>
-          ) : !preview ? (
+          ) : !validPreview ? (
             <p className="text-xs text-muted-foreground">{t("project.previewUnavailable")}</p>
           ) : (
-            <ContextBundleView bundle={preview} size="sm" className="max-h-none" />
+            <ContextBundleView bundle={validPreview} size="sm" className="max-h-none" />
           )}
         </CollapsibleContent>
       </Collapsible>

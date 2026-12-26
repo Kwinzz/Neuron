@@ -43,7 +43,9 @@ export function ThreadContextSheet({ threadId, open, onOpenChange }: ThreadConte
       .then((bundle) => {
         if (!cancelled) {
           loadedThreadRef.current = threadId;
-          setState({ threadId, status: "ok", bundle });
+          const valid =
+            bundle && Array.isArray(bundle.sources) && typeof bundle.markdown === "string" ? bundle : null;
+          setState({ threadId, status: "ok", bundle: valid });
         }
       })
       .catch(() => {
