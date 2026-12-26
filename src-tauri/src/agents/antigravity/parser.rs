@@ -52,6 +52,8 @@ pub struct AcpParser {
     answers: HashMap<String, Option<String>>,
     /// See [`Self::turn_was_silent`].
     shown_before: u64,
+    /// Last non-empty ACP `messageId` observed on an assistant or thought chunk (for `session/fork` in `/btw`).
+    last_message_id: Option<String>,
 }
 
 fn u(v: &Value, key: &str) -> u64 {
@@ -270,6 +272,7 @@ impl AcpParser {
             bypass_mode: false,
             answers: HashMap::new(),
             shown_before: 0,
+            last_message_id: None,
         }
     }
 
@@ -284,6 +287,10 @@ impl AcpParser {
 
     pub fn set_bypass_mode(&mut self, bypass: bool) {
         self.bypass_mode = bypass;
+    }
+
+    pub fn last_message_id(&self) -> Option<&str> {
+        self.last_message_id.as_deref()
     }
 
     fn next_block_id(&mut self) -> String {
@@ -308,6 +315,9 @@ impl AcpParser {
             return;
         };
         let message_id = update.get("messageId").and_then(Value::as_str).map(str::to_string);
+        if let Some(mid) = message_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            self.last_message_id = Some(mid.to_string());
+        }
         let same_block = self.open_block.as_ref().is_some_and(|b| b.channel == channel && b.message_id == message_id);
 
         if !same_block {
@@ -952,5 +962,39 @@ mod tests {
         );
         assert_eq!(p.subagents.len(), 1);
         assert_eq!(p.subagents[0].id, "call_2");
+    }
+
+    #[test]
+    fn tracks_last_non_empty_message_id() {
+        let mut p = AcpParser::new("test");
+        assert_eq!(p.last_message_id(), None);
+
+        let _ = p.on_update(&json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "messageId": "step-1",
+            "content": {"type": "text", "text": "thinking"}
+        }));
+        assert_eq!(p.last_message_id(), Some("step-1"));
+
+        let _ = p.on_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": null,
+            "content": {"type": "text", "text": "more"}
+        }));
+        assert_eq!(p.last_message_id(), Some("step-1"));
+
+        let _ = p.on_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "   ",
+            "content": {"type": "text", "text": "blank id"}
+        }));
+        assert_eq!(p.last_message_id(), Some("step-1"));
+
+        let _ = p.on_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "step-2",
+            "content": {"type": "text", "text": "done"}
+        }));
+        assert_eq!(p.last_message_id(), Some("step-2"));
     }
 }
