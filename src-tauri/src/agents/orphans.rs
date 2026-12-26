@@ -19,6 +19,11 @@ fn is_codex_turn(cmd: &[String]) -> bool {
     cmd.iter().take(5).any(|a| a.to_lowercase().contains("codex")) && has("exec") && has("--json")
 }
 
+/// Unix: the process orphans are handed to — PID 1 whatever its name, the session's systemd, WSL's relay.
+fn adopts_orphans(pid: u32, name: &str) -> bool {
+    pid == 1 || matches!(name, "systemd" | "init") || name.starts_with("Relay(")
+}
+
 /// The chat a process works for.
 fn chat_of(environ: &[String]) -> Option<&str> {
     environ.iter().find_map(|v| v.strip_prefix(THREAD_ID_ENV)?.strip_prefix('='))
@@ -46,7 +51,7 @@ fn find(chats: &HashSet<String>) -> Vec<u32> {
                 Some(parent) => {
                     // Windows keeps the number of a dead parent, maybe given to a newer process since.
                     parent.start_time() > p.start_time()
-                        || (cfg!(unix) && matches!(parent.name().to_string_lossy().as_ref(), "systemd" | "init"))
+                        || (cfg!(unix) && adopts_orphans(parent.pid().as_u32(), &parent.name().to_string_lossy()))
                 }
             };
             orphan
@@ -102,6 +107,15 @@ mod tests {
         assert!(!is_codex_turn(&cmd(&["codex", "resume"])));
         assert!(!is_codex_turn(&cmd(&["code", "C:\\codex\\notes.txt"])));
         assert!(!is_codex_turn(&cmd(&["npm", "exec", "--json"])));
+    }
+
+    #[test]
+    fn orphans_are_recognized_by_their_new_parent() {
+        assert!(adopts_orphans(1, "runit"));
+        assert!(adopts_orphans(1234, "systemd"));
+        assert!(adopts_orphans(1234, "Relay(1235)"));
+        assert!(!adopts_orphans(1234, "node"));
+        assert!(!adopts_orphans(1234, "neuron"));
     }
 
     #[test]

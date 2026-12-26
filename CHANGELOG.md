@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+### Added
+- Groups can work continuously until a time you choose: the AIs start a new round by themselves, and stop at that time,
+  when you press Stop, or when there is nothing left to do.
+- Antigravity's questions show up as cards you can answer, like Claude's.
+- `/new` and `/plan` in the message box.
+
+### Changed
+- In a group, the AI in charge hands out every part first, then does its own at the same time as the others.
+- Long chats open in small batches, without a jump; groups at work no longer slow the window down.
+- The steps of Claude, Codex and Antigravity use the same labels and layout.
+- Every view adapts to its own width and stays readable in a small window; better contrast in the glass theme.
+- `/clear` and `/compact` show their result as a command, not as an AI answer.
+
+### Fixed
+- Messages sent while a chat is stopping are no longer lost, and Stop on a chat at rest no longer cuts the next answer.
+- In a group: messages that arrive during a turn reach the AI, an AI that asked a colleague is woken up by the answer,
+  and empty messages are gone.
+- Codex kept working (and kept its chat locked) after a crash of Neuron: such turns are ended at the next start.
+- Codex `/review` follows the permissions of the chat.
+- Keyboard focus goes back where it was when a dialog or the search closes.
+- Phone: the clock and battery were invisible when the phone uses a light theme; the AIs of a group no longer show up as
+  separate chats; projects of a disconnected computer and forgetting a computer.
+
+### Security
+- Suspicious links, images and hidden characters in answers and approval requests are blocked or flagged.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

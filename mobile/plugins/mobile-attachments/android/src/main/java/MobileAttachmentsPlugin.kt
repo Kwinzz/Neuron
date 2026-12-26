@@ -7,6 +7,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.core.view.ContentInfoCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import app.tauri.Logger
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -43,6 +44,7 @@ private data class OpenedMedia(val stream: InputStream, val name: String, val mi
  * - Registers [ViewCompat.setOnReceiveContentListener] on the WebView (paired with `RustWebView.onCreateInputConnection`
  *   via `WRY_RUSTWEBVIEW_CLASS_EXTENSION`) so Samsung Keyboard, Gboard and other IMEs allow pasting clipboard images
  *   directly into the composer.
+ * - Keeps the system bar icons light, whatever the theme of the phone.
  */
 @TauriPlugin
 class MobileAttachmentsPlugin(private val activity: Activity) : Plugin(activity) {
@@ -64,6 +66,14 @@ class MobileAttachmentsPlugin(private val activity: Activity) : Plugin(activity)
 
   override fun load(webView: WebView) {
     super.load(webView)
+    // The app is always dark, but `enableEdgeToEdge` follows the phone's theme: on a light phone the clock and the
+    // battery were black on black.
+    activity.runOnUiThread {
+      WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+        isAppearanceLightStatusBars = false
+        isAppearanceLightNavigationBars = false
+      }
+    }
     webView.post {
       ViewCompat.setOnReceiveContentListener(webView, SUPPORTED_MIME_TYPES) { _, payload ->
         val split = payload.partition { item ->
