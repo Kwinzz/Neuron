@@ -356,6 +356,8 @@ pub struct GroupMessage {
     pub notice: bool,
     pub text: String,
     pub attachments: Vec<crate::attachments::Attachment>,
+    /// Title of the chat whose agent sent it: not the user, even without an `author`.
+    pub from_chat: Option<String>,
     /// Inter-chat delegation depth of a message sent by another chat.
     pub depth: u32,
 }
@@ -391,6 +393,7 @@ pub fn messages_since(
                     .get("attachments")
                     .and_then(|a| serde_json::from_value(a.clone()).ok())
                     .unwrap_or_default(),
+                from_chat: meta.pointer("/interChat/fromTitle").and_then(Value::as_str).map(str::to_string),
                 depth: meta.pointer("/interChat/depth").and_then(Value::as_u64).unwrap_or(0) as u32,
             })
         })?

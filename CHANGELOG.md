@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - In a group, a message you send while Claude is working reaches it between two steps: it no longer waits for the end of a
   long turn.
 
+### Security
+- An AI that gets a message from the AI of another chat is told so: it took it for a message of yours.
+
 ## [0.3.1] - 2026-12-26
 
 ### Added

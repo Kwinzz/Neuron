@@ -25,6 +25,11 @@ pub struct InterChatOrigin {
     pub from_device: Option<String>,
 }
 
+/// A chat title as shown to an agent: free text, it must not pass for the markup or the words of someone else.
+pub fn plain_title(title: &str) -> String {
+    title.chars().filter(|c| !c.is_control() && !"\"<>«»".contains(*c)).take(60).collect()
+}
+
 /// One full-text search match inside a chat message (`messages_fts`).
 ///
 /// Matched terms in [`Self::snippet`] are wrapped between `\u{2}` (start) and `\u{3}` (end) so the UI can
