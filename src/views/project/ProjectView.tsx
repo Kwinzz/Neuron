@@ -46,7 +46,7 @@ export function ProjectView({ projectId, tab }: ProjectViewProps) {
   );
 
   const localChatCount = useMemo(
-    () => chats.filter((chat) => chat.projectId === projectId).length,
+    () => chats.filter((chat) => (chat.projectId ?? chat.workspace?.projectId) === projectId).length,
     [chats, projectId],
   );
 

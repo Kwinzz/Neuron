@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { deviceOfProject } from "@/lib/deviceRouting";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { useNav } from "@/stores/nav";
@@ -26,10 +26,16 @@ interface InstallPluginDialogProps {
   plugin: CatalogPlugin | null;
   onOpenChange: (open: boolean) => void;
   onInstalled: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Confirmation & scope picker dialog for installing a plugin from the catalog. */
-export function InstallPluginDialog({ plugin, onOpenChange, onInstalled }: InstallPluginDialogProps) {
+export function InstallPluginDialog({
+  plugin,
+  onOpenChange,
+  onInstalled,
+  onCloseAutoFocus,
+}: InstallPluginDialogProps) {
   const projects = useNav((s) => s.projects);
   const localProjects = useMemo(
     () => projects.filter((p) => deviceOfProject(p.id) === null),
@@ -127,6 +133,7 @@ export function InstallPluginDialog({ plugin, onOpenChange, onInstalled }: Insta
       <DialogContent
         className="sm:max-w-md"
         showCloseButton={!installing}
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(e) => {
           if (installing) e.preventDefault();
         }}
@@ -139,7 +146,7 @@ export function InstallPluginDialog({ plugin, onOpenChange, onInstalled }: Insta
             <DialogHeader>
               <DialogTitle>{t("extensions.storeInstallTitle", { name: plugin.name })}</DialogTitle>
               <DialogDescription>
-                {t("extensions.storeInstallDescription", { agent: AGENTS[plugin.agent].label })}
+                {t("extensions.storeInstallDescription", { agent: agentMeta(plugin.agent).label })}
               </DialogDescription>
             </DialogHeader>
 
@@ -193,7 +200,7 @@ export function InstallPluginDialog({ plugin, onOpenChange, onInstalled }: Insta
                 </div>
               ) : (
                 <p className="rounded-lg border border-dashed px-2.5 py-2 text-xs text-muted-foreground">
-                  {t("extensions.storeScopeUserOnly", { agent: AGENTS[plugin.agent].label })}
+                  {t("extensions.storeScopeUserOnly", { agent: agentMeta(plugin.agent).label })}
                 </p>
               )}
 

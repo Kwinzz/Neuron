@@ -34,9 +34,13 @@ export const PlanApproval = memo(function PlanApproval({ item, threadId }: { ite
   useEffect(() => {
     if (!pending || IS_PHONE_APP) return;
     const focused = document.activeElement;
-    if ((focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.value.trim() !== "") {
+    if (
+      ((focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.value.trim() !== "") ||
+      (focused instanceof HTMLElement && focused.isContentEditable)
+    ) {
       return;
     }
+    if (focused?.closest("[data-permission-card], [data-question-card], [data-plan-approval]")) return;
     primaryRef.current?.focus({ preventScroll: true });
   }, [pending]);
 
@@ -72,6 +76,7 @@ export const PlanApproval = memo(function PlanApproval({ item, threadId }: { ite
   return (
     <div
       role="group"
+      data-plan-approval
       aria-label={t("chat.planApproval")}
       className="flex flex-col gap-3 rounded-xl border border-live/30 bg-card px-4 py-3 animate-in fade-in-0 slide-in-from-bottom-2 duration-200"
       onKeyDown={(e) => {

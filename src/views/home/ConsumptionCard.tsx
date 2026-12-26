@@ -94,10 +94,12 @@ export function ConsumptionCard() {
               size="sm"
               className="active:scale-[0.97]"
               aria-pressed={tableMode}
+              aria-label={tableMode ? t("home.viewChart") : t("home.viewTable")}
+              title={tableMode ? t("home.viewChart") : t("home.viewTable")}
               onClick={() => setTableMode((v) => !v)}
             >
-              {tableMode ? <BarChart3 /> : <Table2 />}
-              <span>{tableMode ? t("home.viewChart") : t("home.viewTable")}</span>
+              {tableMode ? <BarChart3 aria-hidden /> : <Table2 aria-hidden />}
+              <span className="hidden @md/card:inline">{tableMode ? t("home.viewChart") : t("home.viewTable")}</span>
             </Button>
           </div>
         </CardAction>

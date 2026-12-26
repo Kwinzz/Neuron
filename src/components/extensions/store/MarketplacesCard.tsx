@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { toast } from "@/stores/toast";
 import { CountPill } from "../CountPill";
@@ -108,14 +108,14 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
       await ipc.updatePluginMarketplaces(agent);
       toast({
         tone: "ok",
-        title: t("extensions.storeSourcesUpdated", { agent: AGENTS[agent].label }),
+        title: t("extensions.storeSourcesUpdated", { agent: agentMeta(agent).label }),
       });
       loadMarketplaces();
       onMutated();
     } catch (err: unknown) {
       toast({
         tone: "danger",
-        title: t("extensions.storeSourcesUpdateFailed", { agent: AGENTS[agent].label }),
+        title: t("extensions.storeSourcesUpdateFailed", { agent: agentMeta(agent).label }),
         description: ipcErrorMessage(err),
       });
     } finally {
@@ -238,7 +238,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                             <AgentLogo agent={agent} size={14} className="shrink-0" />
-                            <span>{AGENTS[agent].label}</span>
+                            <span>{agentMeta(agent).label}</span>
                           </div>
                           {canUpdate && (
                             <Button
@@ -321,7 +321,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
                           <SelectItem key={a} value={a} className="text-xs">
                             <span className="inline-flex items-center gap-1.5">
                               <AgentLogo agent={a} size={13} className="shrink-0" />
-                              <span>{AGENTS[a].short}</span>
+                              <span>{agentMeta(a).short}</span>
                             </span>
                           </SelectItem>
                         ))}
@@ -374,7 +374,7 @@ export function MarketplacesCard({ onMutated, openRequest }: MarketplacesCardPro
               <DialogHeader>
                 <DialogTitle>{t("extensions.storeSourceRemoveTitle", { name: removeTarget.name })}</DialogTitle>
                 <DialogDescription>
-                  {t("extensions.storeSourceRemoveDescription", { agent: AGENTS[removeTarget.agent].label })}
+                  {t("extensions.storeSourceRemoveDescription", { agent: agentMeta(removeTarget.agent).label })}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

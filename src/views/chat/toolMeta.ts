@@ -9,72 +9,36 @@ import {
 } from "lucide-react";
 import type { ToolStatus } from "@/bindings/ToolStatus";
 import type { MessageKey } from "@/i18n";
+import { baseToolName, toolCategory } from "./toolLabels";
 
-/** Extract the base tool name (handles MCP-prefixed names like `mcp__server__Tool` or Codex `server.Tool`). */
-export function baseToolName(name: string): string {
-  const afterUnderscore = name.lastIndexOf("__") >= 0 ? name.slice(name.lastIndexOf("__") + 2) : name;
-  const dot = afterUnderscore.lastIndexOf(".");
-  return dot >= 0 ? afterUnderscore.slice(dot + 1) : afterUnderscore;
-}
-
-/** Planning tools whose raw tool cards are folded into a single `TaskPlanCard`. */
-const PLAN_TOOL_NAMES = new Set([
-  "TaskCreate",
-  "TaskUpdate",
-  "TaskList",
-  "TaskGet",
-  "todo_list",
-  "update_steps",
-]);
-
-export function isPlanToolName(name: string): boolean {
-  return PLAN_TOOL_NAMES.has(baseToolName(name));
-}
+export {
+  baseToolName,
+  isPlanToolName,
+  toolCategory,
+  toolLabel,
+  toolSummary,
+  type ToolCategory,
+} from "./toolLabels";
 
 export function toolIcon(name: string): LucideIcon {
-  const base = baseToolName(name);
-  switch (base) {
-    case "Edit":
-    case "Write":
-    case "MultiEdit":
-    case "NotebookEdit":
-    case "edit_file":
-    case "write_file":
-    case "write_to_file":
-    case "replace_file_content":
-    case "multi_replace_file_content":
-    case "remote_edit":
-    case "remote_write":
+  switch (toolCategory(name)) {
+    case "edit":
+    case "write":
       return FilePen;
-    case "Read":
-    case "Glob":
-    case "Grep":
-    case "LS":
-    case "read_file":
-    case "view_file":
-    case "list_dir":
-    case "find_by_name":
-    case "grep_search":
-    case "remote_read":
-    case "remote_search":
+    case "read":
+    case "list":
+    case "glob":
+    case "grep":
       return FileSearch;
-    case "Bash":
-    case "PowerShell":
-    case "BashOutput":
-    case "run_command":
-    case "execute_command":
-    case "remote_run":
+    case "bash":
       return SquareTerminal;
-    case "Task":
-    case "Agent":
-    case "invoke_subagent":
-    case "browser_subagent":
+    case "subagent":
       return Bot;
-    case "search_web":
-    case "fetch_web":
+    case "web_search":
+    case "web_fetch":
       return Globe;
-    default:
-      return base.startsWith("Web") ? Globe : Wrench;
+    case "other":
+      return baseToolName(name).startsWith("Web") ? Globe : Wrench;
   }
 }
 

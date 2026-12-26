@@ -29,6 +29,7 @@ import type { WorkspaceTarget } from "@/bindings/WorkspaceTarget";
 import { ChatLogo } from "@/components/ui/ChatLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { focusFallbackTarget } from "@/components/ui/focusRestore";
 import { DeviceBadge } from "@/components/ui/DeviceBadge";
 import {
   DropdownMenu,
@@ -220,10 +221,12 @@ export const ThreadHeader = memo(function ThreadHeader({
     if (e.key === "Enter") {
       e.preventDefault();
       void commit();
+      focusFallbackTarget();
     } else if (e.key === "Escape") {
       e.preventDefault();
       settledRef.current = true;
       setEditing(false);
+      focusFallbackTarget();
     }
   };
 

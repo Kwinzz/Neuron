@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { Check, MessageCircleQuestion } from "lucide-react";
 import { cn } from "cn";
 import type { ChatItem } from "@/bindings/ChatItem";
@@ -45,6 +45,7 @@ const OptionRow = memo(function OptionRow({
       type="button"
       role={multi ? "checkbox" : "radio"}
       aria-checked={selected}
+      data-question-option
       onClick={onClick}
       className={cn(
         "flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
@@ -70,16 +71,31 @@ const OptionRow = memo(function OptionRow({
 });
 
 /**
- * Claude asks the user (`AskUserQuestion` permission): single or multiple choice, plus a free answer.
+ * Claude / Antigravity asks the user (`AskUserQuestion` permission): single or multiple choice, plus a free answer.
  * The answers go back in the tool input; « Ignorer » refuses the tool.
  */
 export const QuestionCard = memo(function QuestionCard({ item, threadId }: { item: PermissionItem; threadId: string }) {
   const questions = useMemo(() => parseQuestions(item.input), [item.input]);
   const [choices, setChoices] = useState<Choice[]>(() => questions.map(() => EMPTY));
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const isPending = item.state === "pending";
+
+  useEffect(() => {
+    if (!isPending || IS_PHONE_APP) return;
+    const focused = document.activeElement;
+    if (
+      ((focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.value.trim() !== "") ||
+      (focused instanceof HTMLElement && focused.isContentEditable)
+    ) {
+      return;
+    }
+    if (focused?.closest("[data-permission-card], [data-question-card], [data-plan-approval]")) return;
+    formRef.current?.querySelector<HTMLButtonElement>("[data-question-option]")?.focus({ preventScroll: true });
+  }, [isPending]);
 
   // Answered: the tool block above shows the questions with their answers.
-  if (item.state !== "pending") return null;
+  if (!isPending) return null;
 
   const update = (i: number, fn: (c: Choice) => Choice) =>
     setChoices((all) => all.map((c, j) => (j === i ? fn(c) : c)));
@@ -112,10 +128,44 @@ export const QuestionCard = memo(function QuestionCard({ item, threadId }: { ite
       });
   };
 
+  const onFormKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (submitting) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      respond(false);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && ready) {
+      e.preventDefault();
+      e.stopPropagation();
+      respond(true);
+    }
+  };
+
+  const onGroupKeyDown = (e: KeyboardEvent<HTMLDivElement>, i: number, q: Question) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (!(e.target instanceof HTMLButtonElement) || !e.target.hasAttribute("data-question-option")) return;
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("[data-question-option]"));
+    const idx = buttons.indexOf(e.target);
+    if (idx < 0 || buttons.length === 0) return;
+    e.preventDefault();
+    const nextIdx = (idx + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[nextIdx]?.focus();
+    if (!q.multiSelect) {
+      const opt = q.options[nextIdx];
+      if (opt) pick(i, q, opt.label);
+      else toggleOther(i, q);
+    }
+  };
+
   return (
     <form
+      ref={formRef}
+      data-question-card
       aria-label={t("chat.agentQuestions")}
       className="flex flex-col gap-4 rounded-xl border border-live/30 bg-card px-4 py-3.5 animate-in fade-in-0 slide-in-from-bottom-2 duration-200"
+      onKeyDown={onFormKeyDown}
       onSubmit={(e) => {
         e.preventDefault();
         if (ready) respond(true);
@@ -137,7 +187,11 @@ export const QuestionCard = memo(function QuestionCard({ item, threadId }: { ite
                 {q.multiSelect ? t("chat.multipleChoices") : t("chat.singleChoice")}
               </span>
             </legend>
-            <div role={q.multiSelect ? "group" : "radiogroup"} className="flex flex-col gap-1.5">
+            <div
+              role={q.multiSelect ? "group" : "radiogroup"}
+              className="flex flex-col gap-1.5"
+              onKeyDown={(e) => onGroupKeyDown(e, i, q)}
+            >
               {q.options.map((o) => (
                 <OptionRow
                   key={o.label}

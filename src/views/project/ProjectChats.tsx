@@ -51,7 +51,7 @@ export function ProjectChats({ projectId }: ProjectChatsProps) {
         )}
       </CardHeader>
 
-      <CardContent>
+      <CardContent className="@container/project-chats min-w-0">
         {projectChats.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
             <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -69,14 +69,14 @@ export function ProjectChats({ projectId }: ProjectChatsProps) {
             </Button>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-x-auto rounded-lg border">
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>{t("project.colChat")}</TableHead>
                   <TableHead>{t("project.colAgent")}</TableHead>
                   <TableHead>{t("project.colStatus")}</TableHead>
-                  <TableHead className="text-right">{t("project.colUpdated")}</TableHead>
+                  <TableHead className="hidden text-right @lg/project-chats:table-cell">{t("project.colUpdated")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

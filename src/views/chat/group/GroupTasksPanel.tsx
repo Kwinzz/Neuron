@@ -21,13 +21,18 @@ export function GroupTasksPanel({ tasks }: { tasks: readonly GroupTask[] }) {
         const { icon: Icon, className, label } = LOOK[task.status];
         return (
           <li key={task.n} className="flex min-w-0 items-start gap-2">
-            <Icon className={cn("mt-0.5 size-4 shrink-0", className)} aria-label={t(label)} />
+            <Icon
+              className={cn("mt-0.5 size-4 shrink-0", className, task.status === "doing" && "chat-pulse")}
+              aria-label={t(label)}
+            />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className={cn("text-sm wrap-anywhere", task.status === "done" ? "text-muted-foreground" : "text-foreground")}>
                 {task.title}
               </span>
               <span className="text-xs text-muted-foreground">
-                {task.owner ?? t("chat.groupTaskNobody")}
+                <span className={task.owner ? "font-medium text-foreground/80" : undefined}>
+                  {task.owner ?? t("chat.groupTaskNobody")}
+                </span>
                 {task.files.length > 0 && (
                   <span className="font-mono wrap-anywhere"> · {task.files.join(", ")}</span>
                 )}

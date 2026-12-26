@@ -89,7 +89,7 @@ export function ProjectHeader({
 
   return (
     <Card className="@container/project-header shrink-0 [@media(max-height:800px)]:[--card-spacing:--spacing(3)] animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
-      <CardContent className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <CardContent className="flex min-w-0 flex-col gap-4 @xl/project-header:flex-row @xl/project-header:items-start @xl/project-header:justify-between">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
             <FolderOpen className="size-5" aria-hidden />

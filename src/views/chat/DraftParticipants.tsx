@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Plus, X } from "lucide-react";
 import type { AgentKind } from "@/bindings/AgentKind";
 import type { GroupMemberInput } from "@/bindings/GroupMemberInput";
@@ -22,6 +23,8 @@ interface DraftParticipantsProps {
 export function DraftParticipants({ members, onChange, device }: DraftParticipantsProps) {
   const providers = useDeviceProviders(device);
   const handles = groupHandles(members, providers);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const add = () => {
     const usable = GROUP_AGENTS.filter((a) => providers.find((p) => p.agent === a)?.available ?? true);
@@ -30,9 +33,22 @@ export function DraftParticipants({ members, onChange, device }: DraftParticipan
   };
   const set = (index: number, member: GroupMemberInput) =>
     onChange(members.map((m, i) => (i === index ? member : m)));
+  const remove = (index: number) => {
+    const remaining = members.length - 1;
+    onChange(members.filter((_, j) => j !== index));
+    requestAnimationFrame(() => {
+      if (remaining < 2) {
+        addRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const btns = containerRef.current?.querySelectorAll<HTMLButtonElement>("[data-remove-participant]");
+      const target = btns?.[Math.min(index, (btns?.length ?? 1) - 1)] ?? addRef.current;
+      target?.focus({ preventScroll: true });
+    });
+  };
 
   const addButton = members.length < MAX_GROUP_MEMBERS && (
-    <Button type="button" variant="outline" size="lg" onClick={add}>
+    <Button ref={addRef} type="button" variant="outline" size="lg" onClick={add}>
       <Plus aria-hidden />
       {t("chat.groupAddAgent")}
     </Button>
@@ -40,7 +56,10 @@ export function DraftParticipants({ members, onChange, device }: DraftParticipan
   if (members.length < 2) return addButton;
 
   return (
-    <div className="flex w-full max-w-2xl flex-col items-center gap-2 animate-in fade-in-0 slide-in-from-top-1 duration-200">
+    <div
+      ref={containerRef}
+      className="flex w-full max-w-2xl flex-col items-center gap-2 animate-in fade-in-0 slide-in-from-top-1 duration-200"
+    >
       <ul className="flex w-full flex-col divide-y rounded-xl border bg-card text-left">
         {members.map((m, i) => (
           <li key={i} className="flex min-w-0 items-center gap-2 px-3 py-2 max-sm:flex-wrap max-sm:gap-y-1">
@@ -69,12 +88,13 @@ export function DraftParticipants({ members, onChange, device }: DraftParticipan
             />
             <Button
               type="button"
+              data-remove-participant
               variant="ghost"
               size="icon"
               className="size-7 shrink-0 text-muted-foreground max-sm:ml-auto"
               aria-label={t("chat.groupRemoveAgent", { name: handles[i] ?? "" })}
               title={t("chat.groupRemoveAgent", { name: handles[i] ?? "" })}
-              onClick={() => onChange(members.filter((_, j) => j !== i))}
+              onClick={() => remove(i)}
             >
               <X />
             </Button>

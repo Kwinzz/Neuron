@@ -231,6 +231,10 @@ const chat = {
   copyFailed: "Copie impossible",
   // CommandOutput
   commandResult: "résultat de la commande",
+  commandDone: "terminé",
+  slashNew: "Ouvrir un nouveau chat (même projet, même IA)",
+  slashPlan: "Passer en mode Planifier, puis envoyer la suite du message",
+  slashPlanHint: "[demande]",
   sideAnswer: "réponse à part, l'agent n'en garde pas trace",
   percent: "{n} %",
   // UserMessage (« Commande /usage utilisée », « Envoyé par … »)
@@ -247,6 +251,7 @@ const chat = {
   planModeActiveNote: "Mode Plan actif : ce choix s'applique quand tu repasses en Exécuter (choisis « Tout autoriser » pour éviter les demandes pendant la planification).",
   planBypassActiveNote: "Mode Plan + Tout autoriser : les outils d'inspection (Bash, MCP…) sont autorisés automatiquement ; les éditions et la validation du plan restent demandées.",
   planModeTriggerHint: "Mode Plan actif : ce réglage s'applique au retour en Exécuter",
+  antigravityManualHint: "Antigravity demande avant les commandes (sauf celles déjà autorisées dans agy), mais modifie les fichiers du dossier sans demander",
   // ThreadSettingsBar
   settingNotApplied: "Réglage non appliqué",
   planBypassUnsupportedTitle: "« Tout autoriser » en mode Plan indisponible sur cet appareil",
@@ -361,6 +366,11 @@ const chat = {
   groupTaskNobody: "Personne",
   groupTurn: "Tour",
   groupTurnsHint: "Tours par IA avant de t’attendre",
+  groupWork: "Travail continu",
+  groupWorkHint: "Le groupe enchaîne les cycles sans t’attendre, jusqu’à l’heure choisie ou ton Stop. Consomme tes quotas.",
+  groupWorkOff: "Désactivé",
+  groupWorkFor: "Pendant {n} h",
+  groupWorkUntil: "Jusqu’à {time}",
   groupTurnsOption: (v) => (Number(v.n) === 0 ? "Sans limite" : `${v.n} tours`),
   groupContinue: "Continuer",
   groupPausedHint: "Le groupe t’attend : il a atteint sa limite de tours ou a été interrompu",

@@ -5,10 +5,10 @@ import type { ChatItem } from "@/bindings/ChatItem";
 import { AgentAccessButton } from "@/components/agents/AgentAccessButton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { IS_PHONE_APP } from "@/lib/platform";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 import { accessIssue, MANAGED_AGENTS, useAccess } from "@/stores/access";
 import { useChat } from "@/stores/chat";
 import { useLive } from "@/stores/live";
@@ -40,7 +40,7 @@ export const ErrorItem = memo(function ErrorItem({
 }) {
   const active = useLive((s) => {
     const thread = s.threads[threadId];
-    return thread ? STATUS[thread.status].active : false;
+    return thread ? statusMeta(thread.status).active : false;
   });
   const [resending, setResending] = useState(false);
 
@@ -114,7 +114,7 @@ function AccessErrorItem({
   onResend: () => Promise<void>;
 }) {
   const access = useAccess((s) => s.byAgent[agent]);
-  const label = AGENTS[agent].label;
+  const label = agentMeta(agent).label;
   const [shownAt] = useState(() => Date.now());
   // The cached state may predate this error: ask the CLI again.
   useEffect(() => {

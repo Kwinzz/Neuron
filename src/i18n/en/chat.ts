@@ -227,6 +227,10 @@ const chat: Translation<typeof fr> = {
   copyFailed: "Couldn't copy",
   // CommandOutput
   commandResult: "command output",
+  commandDone: "done",
+  slashNew: "Open a new chat (same project, same AI)",
+  slashPlan: "Switch to Plan mode, then send the rest of the message",
+  slashPlanHint: "[request]",
   sideAnswer: "side answer, not kept by the agent",
   percent: "{n}%",
   // UserMessage (« Used the /usage command », « Sent by … »)
@@ -243,6 +247,7 @@ const chat: Translation<typeof fr> = {
   planModeActiveNote: "Plan mode is on: this applies when you switch back to Run (pick “Allow everything” to skip prompts while planning).",
   planBypassActiveNote: "Plan mode + Allow everything: inspection tools (Bash, MCP…) are auto-approved; edits and plan approval still prompt.",
   planModeTriggerHint: "Plan mode is on: this applies when you switch back to Run",
+  antigravityManualHint: "Antigravity asks before running commands (except those already allowed in agy), but edits files in the folder without asking",
   // ThreadSettingsBar
   settingNotApplied: "Setting not applied",
   planBypassUnsupportedTitle: "“Allow everything” in Plan mode is unavailable on this device",
@@ -356,6 +361,11 @@ const chat: Translation<typeof fr> = {
   groupTaskNobody: "Nobody",
   groupTurn: "Turn",
   groupTurnsHint: "Turns per AI before waiting for you",
+  groupWork: "Continuous work",
+  groupWorkHint: "The group starts round after round without waiting for you, until the chosen time or your Stop. Uses your quotas.",
+  groupWorkOff: "Off",
+  groupWorkFor: "For {n} h",
+  groupWorkUntil: "Until {time}",
   groupTurnsOption: (v) => (Number(v.n) === 0 ? "No limit" : `${v.n} turns`),
   groupContinue: "Continue",
   groupPausedHint: "The group is waiting for you: it reached its turn limit or was interrupted",

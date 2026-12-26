@@ -7,7 +7,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { useAccess } from "@/stores/access";
 import { t } from "@/i18n";
 
@@ -27,7 +27,7 @@ export function AgentAccessButton({
 }: AgentAccessButtonProps) {
   const pending = useAccess((s) => s.pending[agent]);
   const action = issue === "not_installed" ? "install" : "login";
-  const label = AGENTS[agent].label;
+  const label = agentMeta(agent).label;
 
   if (pending) {
     return (

@@ -4,7 +4,7 @@ import type { SubagentNode } from "@/bindings/SubagentNode";
 import { VendorLogo } from "@/components/ui/AgentLogo";
 import { useNow } from "@/hooks/useNow";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatElapsed } from "@/lib/format";
 import { formatModelShort } from "@/lib/models";
 import { IS_LINUX } from "@/lib/platform";
@@ -320,16 +320,19 @@ export const AgentGraphSvg = memo(function AgentGraphSvg({
       {/* Legend (fixed AGENT_ORDER) + live status summary */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-3">
-          {legendKinds.map((kind) => (
-            <span key={kind} className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span
-                className="size-2 shrink-0 rounded-full"
-                style={{ backgroundColor: AGENTS[kind].color }}
-                aria-hidden
-              />
-              <span>{AGENTS[kind].label}</span>
-            </span>
-          ))}
+          {legendKinds.map((kind) => {
+            const meta = agentMeta(kind);
+            return (
+              <span key={kind} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: meta.color }}
+                  aria-hidden
+                />
+                <span>{meta.label}</span>
+              </span>
+            );
+          })}
         </div>
         <div className="flex items-center gap-2.5 font-mono text-[11px] tabular-nums text-muted-foreground">
           {runningCount > 0 && (

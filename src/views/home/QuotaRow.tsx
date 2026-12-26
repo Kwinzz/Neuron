@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { t } from "@/i18n";
-import { AGENT_ORDER, AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { QuotaEditor } from "./QuotaEditor";
 import {
   effectiveRatio,
@@ -33,7 +33,8 @@ export const QuotaRow = memo(function QuotaRow({ usage }: QuotaRowProps) {
   const resetsAt = effectiveResetsAt(usage);
   const level = quotaLevel(ratio, provider.alertPct);
   const isAlert = level === "warn" || level === "danger";
-  const agentColor = `var(--chart-${AGENT_ORDER.indexOf(provider.agent) + 1})`;
+  const agent = agentMeta(provider.agent);
+  const agentColor = agent.color;
 
   return (
     <div className="py-4 first:pt-0 last:pb-0">
@@ -78,7 +79,7 @@ export const QuotaRow = memo(function QuotaRow({ usage }: QuotaRowProps) {
               <Settings2 className="size-4" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80">
+          <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
             {open && <QuotaEditor provider={provider} onDone={() => setOpen(false)} />}
           </PopoverContent>
         </Popover>
@@ -119,13 +120,13 @@ export const QuotaRow = memo(function QuotaRow({ usage }: QuotaRowProps) {
             className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground"
             title={
               live.group
-                ? t("home.quotaReportedByGroup", { agent: AGENTS[provider.agent].label, group: live.group })
-                : t("home.quotaReportedBy", { agent: AGENTS[provider.agent].label })
+                ? t("home.quotaReportedByGroup", { agent: agent.label, group: live.group })
+                : t("home.quotaReportedBy", { agent: agent.label })
             }
           >
             <span className="size-1.5 shrink-0 rounded-full bg-live" aria-hidden />
             <span className="truncate">
-              {t("home.quotaSubscriptionSource", { agent: AGENTS[provider.agent].label })}
+              {t("home.quotaSubscriptionSource", { agent: agent.label })}
               {live.group && groups.length <= 1 ? ` · ${live.group}` : ""}
             </span>
           </span>

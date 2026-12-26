@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { scopeLabel } from "./extensionMeta";
 
 /** One skill (or Claude command): name, origin, description; click = Markdown preview. */
@@ -24,7 +24,7 @@ export function SkillRow({
   onDelete: (skill: SkillEntry) => void;
 }) {
   const dimmed = entry.overriddenBy !== null;
-  const sharedLabels = entry.sharedWith.map((a) => AGENTS[a].short).join(", ");
+  const sharedLabels = entry.sharedWith.map((a) => agentMeta(a).short).join(", ");
 
   return (
     <li className={cn("flex min-w-0 items-start justify-between gap-2 px-3 py-2.5", dimmed && "opacity-70")}>
@@ -40,7 +40,7 @@ export function SkillRow({
                 <AgentLogo agent={entry.agent} size={15} />
               </span>
             </TooltipTrigger>
-            <TooltipContent>{AGENTS[entry.agent].label}</TooltipContent>
+            <TooltipContent>{agentMeta(entry.agent).label}</TooltipContent>
           </Tooltip>
 
           <code className="truncate font-mono text-sm font-medium text-foreground group-hover:underline">

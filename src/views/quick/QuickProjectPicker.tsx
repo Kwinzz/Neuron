@@ -12,10 +12,18 @@ interface QuickProjectPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (projectId: string | null) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Project of the quick prompt: the new chat is created in it and the list shows its chats. */
-export function QuickProjectPicker({ projects, value, open, onOpenChange, onChange }: QuickProjectPickerProps) {
+export function QuickProjectPicker({
+  projects,
+  value,
+  open,
+  onOpenChange,
+  onChange,
+  onCloseAutoFocus,
+}: QuickProjectPickerProps) {
   const pick = (id: string | null) => {
     onChange(id);
     onOpenChange(false);
@@ -35,7 +43,7 @@ export function QuickProjectPicker({ projects, value, open, onOpenChange, onChan
           <ChevronDown className="size-3.5 opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-0">
+      <PopoverContent align="end" className="w-64 p-0" onCloseAutoFocus={onCloseAutoFocus}>
         <Command loop>
           <CommandInput placeholder={t("quick.searchProject")} />
           <CommandList className="max-h-52">

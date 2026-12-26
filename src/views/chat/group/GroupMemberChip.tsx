@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { RotateCcw, Square } from "lucide-react";
+import { Crown, RotateCcw, Square } from "lucide-react";
 import { cn } from "cn";
 import type { GroupMember } from "@/bindings/GroupMember";
 import { EffortPicker } from "@/components/chat/EffortPicker";
@@ -22,9 +22,11 @@ import { resumeGroup } from "./groupActions";
 export const GroupMemberChip = memo(function GroupMemberChip({
   member,
   threadId,
+  isLead = false,
 }: {
   member: GroupMember;
   threadId: string;
+  isLead?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const device = deviceOfThread(threadId);
@@ -53,11 +55,21 @@ export const GroupMemberChip = memo(function GroupMemberChip({
         <button
           type="button"
           title={`${member.handle} · ${status}`}
-          className="flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-accent"
+          className={cn(
+            "flex h-7 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-accent",
+            meta.active ? "bg-accent/55 text-foreground" : "text-muted-foreground",
+          )}
         >
           <AgentLogo agent={member.agent} size={13} className="shrink-0" />
           <span className="max-w-28 truncate max-sm:hidden">{member.handle}</span>
-          <span className={cn("size-1.5 shrink-0 rounded-full", TONE_BG[meta.tone])} aria-hidden />
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              TONE_BG[meta.tone],
+              meta.active && "animate-pulse",
+            )}
+            aria-hidden
+          />
           <span className="sr-only">
             {member.handle} · {status}
           </span>
@@ -67,6 +79,11 @@ export const GroupMemberChip = memo(function GroupMemberChip({
         <div className="flex min-w-0 items-center gap-2 px-1">
           <AgentLogo agent={member.agent} size={16} className="shrink-0" />
           <span className="truncate font-medium">{member.handle}</span>
+          {isLead && (
+            <span className="inline-flex shrink-0 items-center text-muted-foreground" title={t("chat.groupLead")}>
+              <Crown className="size-3.5" aria-hidden />
+            </span>
+          )}
           <span className="ml-auto shrink-0 text-xs text-muted-foreground">{status}</span>
         </div>
         <div className="flex min-w-0 items-center gap-1">

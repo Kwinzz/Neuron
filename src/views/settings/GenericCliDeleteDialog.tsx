@@ -32,7 +32,15 @@ export function GenericCliDeleteDialog({
         if (!pending) onOpenChange(next);
       }}
     >
-      <DialogContent>
+      <DialogContent
+        showCloseButton={!pending}
+        onEscapeKeyDown={(e) => {
+          if (pending) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (pending) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("settings.deleteCliTitle")}</DialogTitle>
           <DialogDescription>

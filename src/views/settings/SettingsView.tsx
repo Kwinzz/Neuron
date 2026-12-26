@@ -63,7 +63,7 @@ export function SettingsView({ section }: SettingsViewProps) {
   }, []);
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 p-4 md:gap-6 md:p-6">
+    <div className="@container/settings flex min-w-0 flex-col gap-4 p-4 md:gap-6 md:p-6">
       <header className="flex min-w-0 flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("settings.title")}</h1>
         <p className="text-sm text-muted-foreground">
@@ -71,7 +71,7 @@ export function SettingsView({ section }: SettingsViewProps) {
         </p>
       </header>
 
-      <div className="grid min-w-0 gap-4 md:gap-6 min-[900px]:grid-cols-[224px_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-4 md:gap-6 @3xl/settings:grid-cols-[224px_minmax(0,1fr)]">
         <SettingsNav active={active} onSelect={handleSelectSection} />
 
         <div

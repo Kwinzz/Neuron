@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent } from "react";
 import { cn } from "cn";
 import { AppWindow, Check, ImagePlus, ScanEye, Sparkles, type LucideIcon } from "lucide-react";
 import { t, type MessageKey } from "@/i18n";
+import { cssUrl } from "@/stores/cssUrl";
 
 /** Backdrop of the glass: what is behind the window (blurred by Windows, or as is), painted lights, or an image. */
 export type BackdropChoice = "blur" | "clear" | "painted" | "image";
@@ -40,6 +41,8 @@ export function BackdropPicker({ value, choices, imageUrl, onChange, onPickImage
     const choice = choices[next];
     if (!choice) return;
     refs.current[next]?.focus();
+    // Moving focus onto the empty "image" tile with arrow keys must not pop open the OS file picker involuntarily.
+    if (choice === "image" && !imageUrl) return;
     select(choice);
   };
 
@@ -78,7 +81,7 @@ export function BackdropPicker({ value, choices, imageUrl, onChange, onPickImage
                   imageUrl ? "" : "border-dashed text-muted-foreground hover:bg-accent/40 hover:text-foreground",
                   checked ? "ring-2 ring-foreground/80" : imageUrl && "opacity-80 hover:opacity-100",
                 )}
-                style={imageUrl ? { backgroundImage: `url("${imageUrl}")` } : undefined}
+                style={imageUrl ? { backgroundImage: cssUrl(imageUrl) } : undefined}
               >
                 {imageUrl ? (
                   <span className="absolute inset-x-0 bottom-0 truncate bg-linear-to-t from-black/60 to-transparent px-2 pt-3 pb-1 text-left text-[11px] font-medium text-white">

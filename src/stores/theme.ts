@@ -15,6 +15,7 @@ import type { AppearanceSettings } from "@/bindings/AppearanceSettings";
 import type { Theme } from "@/bindings/Theme";
 import type { WindowBackdropMode } from "@/bindings/WindowBackdropMode";
 import { assetUrl, ipc } from "@/lib/ipc";
+import { cssUrl } from "./cssUrl";
 
 const LOOK_KEY = "neuron.look";
 
@@ -84,7 +85,7 @@ export function applyLook(look: Look): void {
   else delete root.dataset.backdrop;
   if (glass && look.wallpaper) {
     root.dataset.wallpaper = "image";
-    root.style.setProperty("--glass-wallpaper", `url("${assetUrl(look.wallpaper)}")`);
+    root.style.setProperty("--glass-wallpaper", cssUrl(assetUrl(look.wallpaper)));
   } else {
     delete root.dataset.wallpaper;
     root.style.removeProperty("--glass-wallpaper");

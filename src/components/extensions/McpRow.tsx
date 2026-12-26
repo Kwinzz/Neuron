@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { SettingSwitch } from "@/views/settings/SettingSwitch";
 import { formatTransport, scopeLabel } from "./extensionMeta";
 
@@ -71,7 +71,7 @@ export function McpRow({
                 <AgentLogo agent={entry.agent} size={15} />
               </span>
             </TooltipTrigger>
-            <TooltipContent>{AGENTS[entry.agent].label}</TooltipContent>
+            <TooltipContent>{agentMeta(entry.agent).label}</TooltipContent>
           </Tooltip>
 
           <code className="truncate font-mono text-sm font-medium text-foreground">{entry.name}</code>

@@ -23,10 +23,17 @@ export function RemoveProjectDialog() {
     <Dialog
       open={target !== null}
       onOpenChange={(open) => {
-        if (!open) useProjectRemoval.getState().cancel();
+        if (!open && !pending) useProjectRemoval.getState().cancel();
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(e) => {
+          if (pending) e.preventDefault();
+        }}
+        onPointerDownOutside={(e) => {
+          if (pending) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("shell.removeProjectTitle")}</DialogTitle>
           <DialogDescription className="wrap-anywhere">

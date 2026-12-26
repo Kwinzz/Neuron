@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { type KeyboardEvent, memo } from "react";
 import { ClipboardList, Play } from "lucide-react";
 import { cn } from "cn";
 import { t } from "@/i18n";
@@ -19,10 +19,24 @@ interface ModeSwitchProps {
 
 /** Exécuter ⇄ Planifier, next to the permissions menu (Maj+Tab from the message box). */
 export const ModeSwitch = memo(function ModeSwitch({ plan, onChange, disabled }: ModeSwitchProps) {
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const idx = buttons.indexOf(e.target as HTMLButtonElement);
+    if (idx < 0 || buttons.length < 2) return;
+    e.preventDefault();
+    const nextIdx = (idx + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[nextIdx]?.focus();
+    const nextOpt = OPTIONS[nextIdx];
+    if (nextOpt && nextOpt.plan !== plan) onChange(nextOpt.plan);
+  };
+
   return (
     <div
       role="radiogroup"
       aria-label={t("chat.agentMode")}
+      onKeyDown={onKeyDown}
       className={cn("inline-flex h-7 shrink-0 items-center rounded-md bg-muted p-0.5", disabled && "opacity-50")}
     >
       {OPTIONS.map((o) => {

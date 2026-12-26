@@ -1,4 +1,4 @@
-import { type UIEvent, memo, useMemo, useState } from "react";
+import { type UIEvent, memo, useEffect, useMemo, useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { parseUnifiedDiff } from "./diffRows";
@@ -6,8 +6,12 @@ import { t } from "@/i18n";
 
 /** Rows shown before « Afficher tout ». */
 const VISIBLE_ROWS = 300;
-/** Rows created at first (the box shows about 21) and each time the scroll gets near the end: creating hundreds of
- *  table rows at once froze the chat for ~0.1 s per edited file under WebKitGTK. */
+/**
+ * First-paint batch: the `max-h-[420px]` box shows ~21 lines (`leading-5` = 20 px), so 24 rows already reach the
+ * exact final height of 420 px on Frame 1 while cutting DOM creation and layout by >60% on open (no ~118 ms hitch).
+ */
+const INITIAL_ROWS = 24;
+/** Additional rows hydrated after the 150 ms open animation settles, and appended as the user scrolls. */
 const ROW_CHUNK = 60;
 /** Distance to the end of the created rows (px) that adds the next ones. */
 const GROW_MARGIN_PX = 600;
@@ -23,10 +27,33 @@ const MARK_TONE = { add: "text-ok", del: "text-destructive", ctx: "text-muted-fo
 /** Code block of a file modification: line numbers, added/removed lines, collapsed unchanged parts. */
 export const UnifiedDiff = memo(function UnifiedDiff({ diff, truncated }: { diff: string; truncated?: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  const rows = useMemo(() => parseUnifiedDiff(diff), [diff]);
-  const [created, setCreated] = useState(ROW_CHUNK);
+  const { rows, digits } = useMemo(() => {
+    const parsed = parseUnifiedDiff(diff);
+    let maxNo = 0;
+    for (const r of parsed) {
+      if (r.kind === "gap") continue;
+      if (r.oldNo !== null && r.oldNo > maxNo) maxNo = r.oldNo;
+      if (r.newNo !== null && r.newNo > maxNo) maxNo = r.newNo;
+    }
+    return { rows: parsed, digits: Math.max(2, String(maxNo).length) };
+  }, [diff]);
+
   const limit = expanded ? rows.length : Math.min(rows.length, VISIBLE_ROWS);
+  const [created, setCreated] = useState(INITIAL_ROWS);
+
+  // Hydrate the rest of the first chunk after the 150 ms open transition settles so scrolling is immediate without
+  // blocking the first paint on mount (max-h-[420px] keeps box height unchanged).
+  useEffect(() => {
+    if (created >= Math.min(limit, ROW_CHUNK)) return;
+    const timer = window.setTimeout(() => {
+      setCreated((prev) => Math.max(prev, Math.min(limit, ROW_CHUNK)));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [created, limit]);
+
   const visible = rows.slice(0, Math.min(created, limit));
+  const oldColWidth = `calc(${digits}ch + 1.125rem)`;
+  const newColWidth = `calc(${digits}ch + 0.5rem)`;
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -37,31 +64,37 @@ export const UnifiedDiff = memo(function UnifiedDiff({ diff, truncated }: { diff
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div onScroll={onScroll} className="max-h-[420px] overflow-auto font-mono text-xs leading-5 select-text">
-        <table className="w-full border-collapse">
-          <tbody>
-            {visible.map((row, i) =>
-              row.kind === "gap" ? (
-                <tr key={i} className="bg-muted/40 text-muted-foreground select-none">
-                  <td colSpan={4} className="px-3 py-0.5 text-[11px]">
-                    ⋯ {row.count != null ? t("chat.unchangedLines", { n: row.count }) : ""}
-                  </td>
-                </tr>
-              ) : (
-                <tr key={i} className={ROW_TONE[row.kind]}>
-                  <td className="w-px select-none pl-3 pr-1.5 text-right tabular-nums text-muted-foreground/60">
-                    {row.oldNo ?? ""}
-                  </td>
-                  <td className="w-px select-none pr-2 text-right tabular-nums text-muted-foreground/60">
-                    {row.newNo ?? ""}
-                  </td>
-                  <td className={cn("w-px select-none pr-2", MARK_TONE[row.kind])}>{MARK[row.kind]}</td>
-                  <td className="whitespace-pre pr-3">{row.text || " "}</td>
-                </tr>
-              ),
-            )}
-          </tbody>
-        </table>
+      {/* Flat flex rows instead of an HTML <table>: single-pass layout, no border-collapse pass, full-width highlight via w-max min-w-full. */}
+      <div
+        onScroll={onScroll}
+        className="max-h-[420px] overflow-auto [overflow-anchor:none] [contain:layout_style] font-mono text-xs leading-5 select-text"
+      >
+        <div className="min-w-full w-max">
+          {visible.map((row, i) =>
+            row.kind === "gap" ? (
+              <div key={i} className="bg-muted/40 px-3 py-0.5 text-[11px] text-muted-foreground select-none">
+                ⋯ {row.count != null ? t("chat.unchangedLines", { n: row.count }) : ""}
+              </div>
+            ) : (
+              <div key={i} className={cn("flex", ROW_TONE[row.kind])}>
+                <span
+                  className="shrink-0 select-none pl-3 pr-1.5 text-right tabular-nums text-muted-foreground/60"
+                  style={{ width: oldColWidth }}
+                >
+                  {row.oldNo ?? ""}
+                </span>
+                <span
+                  className="shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/60"
+                  style={{ width: newColWidth }}
+                >
+                  {row.newNo ?? ""}
+                </span>
+                <span className={cn("w-4 shrink-0 select-none", MARK_TONE[row.kind])}>{MARK[row.kind]}</span>
+                <span className="whitespace-pre pr-3">{row.text || " "}</span>
+              </div>
+            ),
+          )}
+        </div>
       </div>
       {(rows.length > VISIBLE_ROWS || truncated) && (
         <div className="flex items-center gap-3 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
@@ -70,7 +103,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({ diff, truncated }: { diff
               variant="link"
               size="xs"
               onClick={() => setExpanded((v) => !v)}
-              className="h-auto px-0 text-muted-foreground hover:text-foreground"
+              className="h-auto px-0 text-muted-foreground hover:text-foreground active:translate-y-0"
             >
               {expanded ? t("chat.collapse") : t("chat.showAllLines", { n: rows.length })}
             </Button>

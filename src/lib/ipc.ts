@@ -84,7 +84,7 @@ import {
   rememberProject,
   rememberThread,
 } from "@/lib/deviceRouting";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 
 /** Must match `AGENT_EVENT_CHANNEL` in `src-tauri/src/agents/events.rs`. */
 export const AGENT_EVENT_CHANNEL = "agent://event";
@@ -299,7 +299,7 @@ export const ipc = {
       remoteProjects(),
     ]);
     if (threads.length === 0 && projects.length === 0) return local;
-    const active = threads.filter((t) => STATUS[t.status].active);
+    const active = threads.filter((t) => statusMeta(t.status).active);
     return {
       ...local,
       activeThreads: [...local.activeThreads, ...active].sort(byRecent),
@@ -354,6 +354,9 @@ export const ipc = {
     call<void>(deviceOfThread(threadId), "continue_group", { threadId, memberId }),
   setGroupTurns: (threadId: string, maxTurns: number) =>
     call<void>(deviceOfThread(threadId), "set_group_turns", { threadId, maxTurns }),
+  /** Continuous work for `minutes` (`null`: off): the group starts another round whenever it has nothing left to do. */
+  setGroupWork: (threadId: string, minutes: number | null) =>
+    call<void>(deviceOfThread(threadId), "set_group_work", { threadId, minutes }),
   /** What a participant did behind one of its messages. */
   groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
     call<ChatItem[]>(deviceOfThread(memberId), "get_group_work", { memberId, fromSeq, toSeq }),

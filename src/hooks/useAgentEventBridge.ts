@@ -65,7 +65,7 @@ function notificationText(threadId: string, why: Attention, detail: string | nul
     return { title: t("shell.notifyErrorTitle", { title: chatTitle }), body: summary?.summary || t("shell.notifyErrorBody") };
   }
   if (!summary) return { title: t("shell.notifyDone"), body: chatTitle };
-  return { title: `${t(OUTCOME_TITLE[summary.outcome])} · ${chatTitle}`, body: summary.summary || chatTitle };
+  return { title: `${t(OUTCOME_TITLE[summary.outcome] ?? "shell.notifyDone")} · ${chatTitle}`, body: summary.summary || chatTitle };
 }
 
 /** Last status notified per chat: one notification per transition. */

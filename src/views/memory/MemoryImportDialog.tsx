@@ -165,15 +165,24 @@ export function MemoryImportDialog({ open, onOpenChange, onImported }: MemoryImp
     else void handleImport();
   };
 
+  const busy = importing || splitting;
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!importing) onOpenChange(next);
+        if (!busy) onOpenChange(next);
       }}
     >
       <DialogContent
         ref={contentRef}
+        showCloseButton={!busy}
+        onEscapeKeyDown={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (busy) e.preventDefault();
+        }}
         onKeyDown={handleKeyDown}
         onOpenAutoFocus={(e) => {
           const textarea = contentRef.current?.querySelector("textarea");
@@ -235,7 +244,7 @@ export function MemoryImportDialog({ open, onOpenChange, onImported }: MemoryImp
         <DialogFooter>
           {step === "source" ? (
             <>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" disabled={splitting} onClick={() => onOpenChange(false)}>
                 {t("common.cancel")}
               </Button>
               <Button type="button" disabled={!canNext} onClick={() => void goToPreview()}>

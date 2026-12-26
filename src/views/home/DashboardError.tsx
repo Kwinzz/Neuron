@@ -10,10 +10,10 @@ interface DashboardErrorProps {
 
 export function DashboardError({ message }: DashboardErrorProps) {
   return (
-    <Alert variant="destructive">
-      <AlertCircle />
+    <Alert variant="destructive" className="has-data-[slot=alert-action]:pr-28">
+      <AlertCircle aria-hidden />
       <AlertTitle>{t("home.loadErrorTitle")}</AlertTitle>
-      <AlertDescription>{message}</AlertDescription>
+      <AlertDescription className="wrap-anywhere">{message}</AlertDescription>
       <AlertAction>
         <Button
           type="button"

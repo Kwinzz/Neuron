@@ -35,14 +35,14 @@ export function SettingsNav({ active, onSelect }: SettingsNavProps) {
   return (
     <nav
       aria-label={t("settings.navLabel")}
-      className="min-w-0 min-[900px]:sticky min-[900px]:top-4 min-[900px]:self-start"
+      className="min-w-0 @3xl/settings:sticky @3xl/settings:top-4 @3xl/settings:self-start"
     >
-      <ul className="flex gap-1 overflow-x-auto pb-1 min-[900px]:flex-col min-[900px]:overflow-visible min-[900px]:pb-0">
+      <ul className="flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] @3xl/settings:flex-col @3xl/settings:overflow-visible @3xl/settings:pb-0">
         {SETTINGS_SECTIONS.map((item) => {
           const Icon = item.icon;
           const isActive = item.id === active;
           return (
-            <li key={item.id} className="shrink-0 min-[900px]:w-full">
+            <li key={item.id} className="shrink-0 @3xl/settings:w-full">
               <button
                 type="button"
                 aria-current={isActive ? "page" : undefined}

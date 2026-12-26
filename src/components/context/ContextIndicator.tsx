@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, Layers, Pencil } from "lucide-react";
 import type { ContextBundle } from "@/bindings/ContextBundle";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ interface LoadedContext {
 export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps) {
   const [loaded, setLoaded] = useState<LoadedContext | null>(null);
   const [open, setOpen] = useState(false);
+  const skipCloseFocusRef = useRef(false);
 
   useEffect(() => {
     setOpen(false);
@@ -60,12 +61,19 @@ export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps)
 
   const handleEdit = () => {
     if (projectId == null) return;
+    skipCloseFocusRef.current = true;
     setOpen(false);
     useUi.getState().openProject(projectId, "context");
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) skipCloseFocusRef.current = false;
+        setOpen(next);
+      }}
+    >
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
@@ -88,6 +96,12 @@ export function ContextIndicator({ threadId, projectId }: ContextIndicatorProps)
         sideOffset={8}
         // React events bubble through the portal: the composer addon would focus the textarea and close the popover.
         onClick={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(e) => {
+          if (skipCloseFocusRef.current) {
+            e.preventDefault();
+            skipCloseFocusRef.current = false;
+          }
+        }}
         className="w-[460px] max-w-[calc(100vw-2rem)] gap-0 p-0"
       >
         <PopoverHeader className="border-b p-3">

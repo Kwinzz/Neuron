@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatTokens } from "@/lib/format";
 import { pluginComponentLabels } from "../extensionMeta";
 
@@ -43,7 +43,7 @@ export const CatalogCard = memo(function CatalogCard({ plugin, onOpen, onInstall
                 <AgentLogo agent={plugin.agent} size={15} />
               </span>
             </TooltipTrigger>
-            <TooltipContent>{AGENTS[plugin.agent].label}</TooltipContent>
+            <TooltipContent>{agentMeta(plugin.agent).label}</TooltipContent>
           </Tooltip>
           <span className="truncate text-sm font-medium text-foreground">{plugin.name}</span>
           {plugin.version && (

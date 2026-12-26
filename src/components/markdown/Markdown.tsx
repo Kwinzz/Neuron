@@ -1,4 +1,4 @@
-import { type ComponentProps, type CSSProperties, memo, type ReactNode, use, useMemo } from "react";
+import { type ComponentProps, type CSSProperties, memo, type ReactNode, use, useDeferredValue, useMemo } from "react";
 import { cn } from "cn";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -8,6 +8,7 @@ import { chatUrlTransform } from "./links";
 import { MarkdownLink } from "./MarkdownLink";
 import { MentionContext } from "./mentions";
 import { remarkBreaks, remarkLooseStrong, remarkMentions } from "./remarkChat";
+import { isSafeDataImageUrl } from "./security";
 import { settleStreamingTail, splitBlocks } from "./splitBlocks";
 import "./markdown.css";
 import { t } from "@/i18n";
@@ -25,8 +26,8 @@ const COMPONENTS: Components = {
   // remote images are blocked by the CSP, so they become links.
   img: ({ src, alt }) => {
     const url = typeof src === "string" ? src : "";
-    if (url.startsWith("data:image/")) return <img src={url} alt={alt ?? ""} />;
-    if (/^https?:/i.test(url)) return <MarkdownLink href={url}>{alt || url}</MarkdownLink>;
+    if (isSafeDataImageUrl(url)) return <img src={url} alt={alt ?? ""} />;
+    if (/^https?:\/\//i.test(url)) return <MarkdownLink href={url}>{alt || url}</MarkdownLink>;
     return null;
   },
   table: ({ children }) => (
@@ -78,6 +79,10 @@ interface BlockProps {
 /** One parsed piece of Markdown (a whole text, or one top-level block of a streaming answer). */
 const MarkdownBlock = memo(function MarkdownBlock({ text, highlight, breaks }: BlockProps) {
   const targets = use(MentionContext);
+  // Deferring syntax highlighting lets a newly-closed code fence render immediately on the streaming frame
+  // and upgrade to highlighted colors in a low-priority React pass, avoiding >32 ms spikes when 3 AIs stream.
+  const deferredHighlight = useDeferredValue(highlight, false);
+  const effectiveHighlight = highlight && deferredHighlight;
   const remark = useMemo(() => {
     const base = breaks ? REMARK_BREAKS : REMARK;
     return targets && targets.length > 0 ? [...(base ?? []), () => remarkMentions(targets)] : base;
@@ -85,7 +90,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, highlight, breaks }: B
   return (
     <ReactMarkdown
       remarkPlugins={remark}
-      rehypePlugins={highlight ? REHYPE : NO_REHYPE}
+      rehypePlugins={effectiveHighlight ? REHYPE : NO_REHYPE}
       components={COMPONENTS}
       urlTransform={chatUrlTransform}
     >

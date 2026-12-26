@@ -16,12 +16,15 @@ interface AssistantTextProps {
   /** Arrived after the chat was opened: reveal it progressively. */
   fresh: boolean;
   threadId: string;
+  /** Rendered inside an expanded group live card (multiple agents may stream concurrently). */
+  embedded?: boolean;
 }
 
 export const AssistantText = memo(function AssistantText({
   item,
   fresh,
   threadId,
+  embedded = false,
 }: AssistantTextProps) {
   // The agent's hidden summary line (for the notification) and directives meant for another app never show,
   // even mid-stream.
@@ -29,7 +32,7 @@ export const AssistantText = memo(function AssistantText({
     () => stripAppDirectives(stripSummaryLine(item.text), item.streaming),
     [item.text, item.streaming],
   );
-  const { text, revealing } = useSmoothText(visible, fresh || item.streaming);
+  const { text, revealing } = useSmoothText(visible, fresh || item.streaming, embedded ? 50 : undefined);
   const writing = item.streaming || revealing;
 
   // Tell the timeline's agent cursor this text is still being written (it stays visible meanwhile).

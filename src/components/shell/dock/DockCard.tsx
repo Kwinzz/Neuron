@@ -5,6 +5,7 @@ import { ChatLogo } from "@/components/ui/ChatLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeviceBadge } from "@/components/ui/DeviceBadge";
+import { focusFallbackTarget } from "@/components/ui/focusRestore";
 import { LiveTimer } from "@/components/ui/LiveTimer";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { useNow } from "@/hooks/useNow";
@@ -169,7 +170,19 @@ export const DockCard = memo(function DockCard({ id }: { id: string }) {
             title={t("shell.dockDismiss")}
             onClick={(e) => {
               e.stopPropagation();
+              const card = e.currentTarget.closest<HTMLElement>('[role="group"]');
+              const panel = card?.closest<HTMLElement>('[data-surface="panel"]');
+              const cards = panel ? Array.from(panel.querySelectorAll<HTMLElement>('[role="group"]')) : [];
+              const idx = card ? cards.indexOf(card) : -1;
+              const nextFocus = idx >= 0 ? (cards[idx + 1] ?? cards[idx - 1] ?? null) : null;
               useLive.getState().dismissFromDock(id);
+              requestAnimationFrame(() => {
+                if (nextFocus && nextFocus.isConnected) {
+                  nextFocus.focus({ preventScroll: true });
+                } else {
+                  focusFallbackTarget();
+                }
+              });
             }}
             onKeyDown={(e) => e.stopPropagation()}
           >

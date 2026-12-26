@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { ListChecks, Play, Repeat2 } from "lucide-react";
+import { Infinity as Loop, ListChecks, Play, Repeat2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -7,10 +7,11 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { t } from "@/i18n";
+import { locale, t } from "@/i18n";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { turnChoices } from "@/lib/group";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
@@ -21,6 +22,8 @@ import { GroupQuotas } from "./GroupQuotas";
 import { GroupTasksPanel } from "./GroupTasksPanel";
 import { resumeGroup } from "./groupActions";
 
+const WORK_HOURS = [1, 2, 4, 8];
+
 const SMALL = "h-7 shrink-0 gap-1.5 px-2 text-xs font-normal text-muted-foreground tabular-nums hover:text-foreground";
 
 /** Above the message box: the participants, their turns, tasks and quotas, and « Continuer » when the group waits. */
@@ -29,7 +32,22 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
   if (!group) return null;
   const turn = Math.max(0, ...group.members.map((m) => m.turns));
   const done = group.tasks.filter((task) => task.status === "done").length;
+  const doing = group.tasks.some((task) => task.status === "doing");
   const waiting = group.phase === "paused" || group.phase === "stopped";
+
+  // Absent on an older host: the choice isn't offered.
+  const canWork = group.workUntil !== undefined;
+  const until = group.workUntil
+    ? new Date(group.workUntil).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+    : null;
+
+  const setWork = (value: string) => {
+    ipc
+      .setGroupWork(threadId, value === "0" ? null : Number(value) * 60)
+      .catch((err: unknown) =>
+        toast({ tone: "danger", title: t("chat.settingNotApplied"), description: ipcErrorMessage(err) }),
+      );
+  };
 
   const setLimit = (value: string) => {
     ipc
@@ -43,8 +61,8 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
     <div className="@container mb-1.5 flex min-w-0 flex-col rounded-xl border bg-card px-1.5 py-1">
       <div className="flex min-w-0 items-center gap-1">
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-          {group.members.map((m) => (
-            <GroupMemberChip key={m.threadId} member={m} threadId={threadId} />
+          {group.members.map((m, idx) => (
+            <GroupMemberChip key={m.threadId} member={m} threadId={threadId} isLead={idx === 0} />
           ))}
         </div>
 
@@ -52,7 +70,7 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="sm" className={SMALL} title={t("chat.groupTasks")} aria-label={t("chat.groupTasks")}>
-                <ListChecks className="size-3.5" />
+                <ListChecks className={doing ? "size-3.5 text-live" : "size-3.5"} />
                 {done}/{group.tasks.length}
               </Button>
             </PopoverTrigger>
@@ -69,6 +87,12 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
               <Repeat2 className="size-3.5 sm:hidden" aria-hidden />
               <span className="max-sm:hidden">{t("chat.groupTurn")}</span>
               {turn}/{group.maxTurns || "∞"}
+              {until && (
+                <span className="flex items-center gap-1 text-live" title={`${t("chat.groupWork")} · ${t("chat.groupWorkUntil", { time: until })}`}>
+                  <Loop className="size-3.5" aria-hidden />
+                  <span className="max-sm:hidden">{until}</span>
+                </span>
+              )}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
@@ -80,6 +104,24 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
+            {canWork && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="flex flex-col gap-0.5 text-xs font-normal text-muted-foreground">
+                  <span className="text-foreground">{t("chat.groupWork")}</span>
+                  {t("chat.groupWorkHint")}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={until ? "on" : "0"} onValueChange={setWork}>
+                  <DropdownMenuRadioItem value="0">{t("chat.groupWorkOff")}</DropdownMenuRadioItem>
+                  {until && <DropdownMenuRadioItem value="on" disabled>{t("chat.groupWorkUntil", { time: until })}</DropdownMenuRadioItem>}
+                  {WORK_HOURS.map((n) => (
+                    <DropdownMenuRadioItem key={n} value={String(n)}>
+                      {t("chat.groupWorkFor", { n })}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
 

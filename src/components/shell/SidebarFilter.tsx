@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { Search, X } from "lucide-react";
+import { focusFallbackTarget } from "@/components/ui/focusRestore";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 
@@ -27,7 +28,7 @@ export function SidebarFilter({ value, onChange, inputRef }: SidebarFilterProps)
               if (value) {
                 onChange("");
               } else {
-                inputRef.current?.blur();
+                focusFallbackTarget();
               }
             }
           }}

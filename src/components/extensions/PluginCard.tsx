@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatTokens } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import { SettingSwitch } from "@/views/settings/SettingSwitch";
@@ -60,7 +60,7 @@ export function PluginCard({
                   <AgentLogo agent={entry.agent} size={15} />
                 </span>
               </TooltipTrigger>
-              <TooltipContent>{AGENTS[entry.agent].label}</TooltipContent>
+              <TooltipContent>{agentMeta(entry.agent).label}</TooltipContent>
             </Tooltip>
             <span className="truncate text-sm font-medium text-foreground">{title}</span>
             {entry.version && (

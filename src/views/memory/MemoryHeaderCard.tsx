@@ -61,8 +61,8 @@ export function MemoryHeaderCard({
   );
 
   return (
-    <Card className="min-w-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <Card className="@container/memory-header min-w-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
+      <CardHeader className="flex flex-col gap-3 @xl/memory-header:flex-row @xl/memory-header:items-start @xl/memory-header:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <CardTitle className="flex flex-wrap items-center gap-2">
             <Brain className="size-4 shrink-0 text-muted-foreground" aria-hidden />

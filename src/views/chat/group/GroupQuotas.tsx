@@ -4,7 +4,7 @@ import type { GroupMember } from "@/bindings/GroupMember";
 import { AgentLogo } from "@/components/ui/AgentLogo";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatPercent } from "@/lib/format";
 import { quotaLabel, quotaShortLabel, quotaTone, useSubscriptions } from "../chatQuotas";
 import { SubscriptionQuota } from "../SubscriptionQuota";
@@ -26,7 +26,7 @@ export const GroupQuotas = memo(function GroupQuotas({
             <button
               type="button"
               aria-label={[
-                t("chat.usageSubscription", { agent: AGENTS[quota.agent].label }),
+                t("chat.usageSubscription", { agent: agentMeta(quota.agent).label }),
                 ...quota.windows.map((w) => `${quotaLabel(w.window)} ${formatPercent(w.utilization)}`),
               ].join(" · ")}
               className="flex h-6 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs text-muted-foreground tabular-nums outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-accent"

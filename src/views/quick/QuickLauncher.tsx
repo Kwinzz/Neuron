@@ -85,8 +85,11 @@ export function QuickLauncher() {
   const listRef = useRef<HTMLUListElement>(null);
   const hideTimerRef = useRef<number | null>(null);
   const focusTimerRef = useRef<number | null>(null);
+  const loadSeqRef = useRef(0);
+  const refocusUntilRef = useRef(0);
 
   const scheduleFocus = useCallback(() => {
+    refocusUntilRef.current = performance.now() + 300;
     if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
     focusTimerRef.current = window.setTimeout(() => {
       focusTimerRef.current = null;
@@ -95,6 +98,7 @@ export function QuickLauncher() {
   }, []);
 
   const reset = useCallback(() => {
+    const seq = ++loadSeqRef.current;
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
@@ -110,12 +114,20 @@ export function QuickLauncher() {
     setError(null);
     ipc
       .listThreads(FETCHED)
-      .then(setAllChats)
-      .catch(() => setAllChats([]));
+      .then((list) => {
+        if (loadSeqRef.current === seq) setAllChats(list);
+      })
+      .catch(() => {
+        if (loadSeqRef.current === seq) setAllChats([]);
+      });
     ipc
       .listProjects()
-      .then(setProjects)
-      .catch(() => setProjects([]));
+      .then((list) => {
+        if (loadSeqRef.current === seq) setProjects(list);
+      })
+      .catch(() => {
+        if (loadSeqRef.current === seq) setProjects([]);
+      });
     scheduleFocus();
   }, [scheduleFocus]);
 
@@ -158,8 +170,22 @@ export function QuickLauncher() {
     el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
   }, [text]);
 
+  // Keep Escape able to dismiss the quick window even if the textarea is disabled (`sending`/`sent`) or unfocused.
+  useEffect(() => {
+    const onWindowKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (pickerOpen || effortOpen || projectOpen) return;
+      if (document.querySelector('[data-slot="popover-content"], [role="dialog"]')) return;
+      e.preventDefault();
+      void quickWindow.hide();
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [pickerOpen, effortOpen, projectOpen]);
+
   const count = chats.length + 1;
-  const target = selected === 0 ? null : chats[selected - 1] ?? null;
+  const safeSelected = Math.min(selected, count - 1);
+  const target = safeSelected === 0 ? null : chats[safeSelected - 1] ?? null;
 
   /** No text: just open the chosen chat (or the new-chat screen, in the project) in Neuron. */
   const openOnly = async () => {
@@ -306,7 +332,7 @@ export function QuickLauncher() {
 
         <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto border-t p-1.5" aria-label={t("quick.destination")}>
           <li data-index={0}>
-            <Row active={selected === 0} onSelect={() => setSelected(0)}>
+            <Row active={safeSelected === 0} onSelect={() => state === "idle" && setSelected(0)}>
               <span className="flex size-5 shrink-0 items-center justify-center">
                 <Plus className="size-4" />
               </span>
@@ -316,6 +342,11 @@ export function QuickLauncher() {
                 // The pickers are popovers: keep the row selection, not the caret logic, for their clicks.
                 onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
+                onFocusCapture={() => {
+                  if (!pickerOpen && !projectOpen && !effortOpen && performance.now() <= refocusUntilRef.current) {
+                    inputRef.current?.focus();
+                  }
+                }}
               >
                 <QuickProjectPicker
                   projects={projects}
@@ -324,6 +355,10 @@ export function QuickLauncher() {
                   onOpenChange={(open) => {
                     setProjectOpen(open);
                     if (!open) scheduleFocus();
+                  }}
+                  onCloseAutoFocus={(e) => {
+                    e.preventDefault();
+                    inputRef.current?.focus();
                   }}
                   onChange={setProjectId}
                 />
@@ -379,7 +414,7 @@ export function QuickLauncher() {
           )}
           {chats.map((chat, i) => (
             <li key={chat.id} data-index={i + 1}>
-              <Row active={selected === i + 1} onSelect={() => setSelected(i + 1)}>
+              <Row active={safeSelected === i + 1} onSelect={() => state === "idle" && setSelected(i + 1)}>
                 <span className="flex h-5 min-w-5 shrink-0 items-center justify-center">
                   <ChatLogo agent={chat.agent} group={chat.group} size={16} />
                 </span>

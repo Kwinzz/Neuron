@@ -15,16 +15,18 @@ export function parseUnifiedDiff(diff: string): DiffLine[] {
   if (lines[lines.length - 1] === "") lines.pop();
 
   for (const line of lines) {
-    const hunk = HUNK.exec(line);
-    if (hunk) {
-      oldNo = Number(hunk[1]);
-      newNo = Number(hunk[3]);
-      // Unchanged lines skipped before this hunk (unknown after the last one).
-      const skipped = previousOldEnd === null ? oldNo - 1 : oldNo - previousOldEnd;
-      if (skipped > 0) rows.push({ kind: "gap", count: skipped });
-      continue;
+    if (line.charCodeAt(0) === 64 && line.startsWith("@@ ")) {
+      const hunk = HUNK.exec(line);
+      if (hunk) {
+        oldNo = Number(hunk[1]);
+        newNo = Number(hunk[3]);
+        // Unchanged lines skipped before this hunk (unknown after the last one).
+        const skipped = previousOldEnd === null ? oldNo - 1 : oldNo - previousOldEnd;
+        if (skipped > 0) rows.push({ kind: "gap", count: skipped });
+        continue;
+      }
     }
-    if (line.startsWith("\\")) continue; // « \ No newline at end of file »
+    if (line.charCodeAt(0) === 92) continue; // « \ No newline at end of file »
     const mark = line[0];
     const text = line.slice(1);
     if (mark === "+") {

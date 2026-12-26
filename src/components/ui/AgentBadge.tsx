@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { AgentLogo } from "./AgentLogo";
 
 interface AgentBadgeProps {
@@ -12,7 +12,7 @@ interface AgentBadgeProps {
 
 /** Agent identity: provider logo + text label (never color alone). */
 export function AgentBadge({ agent, variant = "short", className }: AgentBadgeProps) {
-  const meta = AGENTS[agent];
+  const meta = agentMeta(agent);
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-muted-foreground", className)} title={meta.label}>
       <AgentLogo agent={agent} size={12} className="shrink-0" />

@@ -25,10 +25,17 @@ export function DeleteChatDialog() {
     <Dialog
       open={target !== null}
       onOpenChange={(open) => {
-        if (!open) useChatDeletion.getState().cancel();
+        if (!open && !pending) useChatDeletion.getState().cancel();
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(e) => {
+          if (pending) e.preventDefault();
+        }}
+        onPointerDownOutside={(e) => {
+          if (pending) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("chat.deleteChatTitle")}</DialogTitle>
           <DialogDescription className="wrap-anywhere">{t("chat.deleteChatDescription", { title: label })}</DialogDescription>

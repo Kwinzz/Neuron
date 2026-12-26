@@ -60,7 +60,7 @@ export function PricingCard() {
           ) : (
             t("settings.pricingBuiltin")
           )}
-          {status?.error && <span className="mt-1 block text-warn">{t("settings.pricingLastError", { error: status.error })}</span>}
+          {status?.error && <span className="mt-1 block wrap-anywhere text-warn">{t("settings.pricingLastError", { error: status.error })}</span>}
         </p>
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={pending || !isTauri()}>
           <RefreshCw className={pending ? "animate-spin" : undefined} />

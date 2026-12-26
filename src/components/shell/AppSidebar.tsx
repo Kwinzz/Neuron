@@ -53,7 +53,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useHotkey } from "@/hooks/useHotkey";
 import { renameProject } from "@/lib/projectActions";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 import { useDevices } from "@/stores/devices";
 import { useLive } from "@/stores/live";
 import { useNewProject } from "@/stores/newProject";
@@ -286,7 +286,7 @@ function SidebarSections() {
 
 /** Chats of `chats` running right now. */
 function useActiveCount(chats: readonly ThreadSummary[]): number {
-  return useLive((s) => chats.filter((c) => STATUS[s.threads[c.id]?.status ?? c.status].active).length);
+  return useLive((s) => chats.filter((c) => statusMeta(s.threads[c.id]?.status ?? c.status).active).length);
 }
 
 /** A sidebar group whose label folds it away (state kept across launches); `action` stays visible when folded. */
@@ -418,7 +418,7 @@ const ProjectFolder = memo(function ProjectFolder({
   const restoreButtonFocusRef = useRef(false);
   const draftHere = useUi((s) => s.view.kind === "draft" && s.view.projectId === project.id);
   const pageHere = useUi((s) => s.view.kind === "project" && s.view.id === project.id);
-  const activeCount = useLive((s) => chats.filter((c) => STATUS[s.threads[c.id]?.status ?? c.status].active).length);
+  const activeCount = useLive((s) => chats.filter((c) => statusMeta(s.threads[c.id]?.status ?? c.status).active).length);
   const visible = filtering || showAll ? chats : chats.slice(0, PAGE);
 
   useEffect(() => {
@@ -481,6 +481,12 @@ const ProjectFolder = memo(function ProjectFolder({
   };
 
   const onMenuCloseAutoFocus = (e: Event) => {
+    // A dialog (e.g. RemoveProjectDialog) opened from this menu owns focus now.
+    if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) {
+      e.preventDefault();
+      skipCloseFocusRef.current = false;
+      return;
+    }
     if (!skipCloseFocusRef.current) return;
     e.preventDefault();
     skipCloseFocusRef.current = false;
@@ -559,11 +565,21 @@ const ProjectFolder = memo(function ProjectFolder({
                 </SidebarMenuAction>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="right" align="start" className="w-52" onCloseAutoFocus={onMenuCloseAutoFocus}>
-                <DropdownMenuItem onSelect={() => useUi.getState().startChat(project.id)}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipCloseFocusRef.current = true;
+                    useUi.getState().startChat(project.id);
+                  }}
+                >
                   <Plus />
                   {t("shell.newChatHere")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => useUi.getState().openProject(project.id, "context")}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipCloseFocusRef.current = true;
+                    useUi.getState().openProject(project.id, "context");
+                  }}
+                >
                   <FileText />
                   {t("shell.projectContext")}
                 </DropdownMenuItem>
@@ -732,7 +748,7 @@ const DeviceFolder = memo(function DeviceFolder({
   const open = filtering || (storedOpen ?? host.connected);
   const [showAll, setShowAll] = useState(false);
   const draftHere = useUi((s) => s.view.kind === "draft" && s.view.projectId === null && s.view.device === host.nodeId);
-  const activeCount = useLive((s) => allChats.filter((c) => STATUS[s.threads[c.id]?.status ?? c.status].active).length);
+  const activeCount = useLive((s) => allChats.filter((c) => statusMeta(s.threads[c.id]?.status ?? c.status).active).length);
   const visibleLoose = filtering || showAll ? looseChats : looseChats.slice(0, PAGE);
   const statusLabel = host.connected ? t("shell.deviceOnline") : t("shell.deviceOffline");
 

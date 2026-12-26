@@ -53,7 +53,15 @@ export function MemoryDeleteDialog({
         if (!pending) onOpenChange(next);
       }}
     >
-      <DialogContent>
+      <DialogContent
+        showCloseButton={!pending}
+        onEscapeKeyDown={(e) => {
+          if (pending) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (pending) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("memory.deleteTitle")}</DialogTitle>
           <DialogDescription>

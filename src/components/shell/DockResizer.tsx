@@ -30,7 +30,9 @@ export function DockResizer({ onResizingChange }: { onResizingChange: (resizing:
       d.moved = true;
       onResizingChange(true);
     }
-    useLayout.getState().setDockWidth(Math.min(d.width + dx, window.innerWidth / 2));
+    const workspace = e.currentTarget.closest<HTMLElement>('[data-surface="workspace"]');
+    const cap = Math.floor((workspace?.clientWidth ?? window.innerWidth) * 0.42);
+    useLayout.getState().setDockWidth(Math.min(d.width + dx, cap));
   };
 
   const endDrag = () => {

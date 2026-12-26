@@ -287,10 +287,47 @@ html.quick-window body {
   background: transparent;
 }
 
+/* Narrow windows / split panes: tab bars (Extensions, Project, Settings) scroll horizontally instead of clipping. */
+[data-slot="tabs-list"] {
+  max-width: 100%;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-slot="tabs-list"]::-webkit-scrollbar {
+  display: none;
+}
+
+/* Extensions toolbar (ExtensionsView & ProjectView): wrap pills + « Filtrer » input when the card is narrower than
+   both side by side (e.g. 960x600 with sidebar + LiveDock open) so the search field is never squished or clipped. */
+[data-slot="card-content"] > div:has(> div > [data-slot="input"]) {
+  flex-wrap: wrap;
+}
+[data-slot="card-content"] > div:has(> div > [data-slot="input"]) > div:has(> [data-slot="input"]) {
+  min-width: min(100%, 13rem);
+  max-width: 100%;
+}
+@container extensions (max-width: 620px) {
+  [data-slot="card-content"] > div:has(> div > [data-slot="input"]) > div:has(> [data-slot="input"]) {
+    width: 100%;
+  }
+}
+
 /* Chat scroll container: its scrollbar lies outside the content, so the sticky bars (chat header, composer) stop
    short of it and leave a gap next to the panel on the right. A custom scrollbar whose background continues them:
    here the header's bottom line, in the glass theme their tints. Heights published by ThreadHeader / Composer
-   (`--chat-header-h`, `--composer-h`). `scrollbar-*` back to auto, otherwise `::-webkit-scrollbar` is ignored. */
+   (`--chat-header-h`, `--composer-h`). `scrollbar-*` back to auto, otherwise `::-webkit-scrollbar` is ignored.
+   `overflow-y: scroll` on desktop keeps the 10 px track reserved from frame 0 so expanding a diff on a short chat
+   never spawns a scrollbar mid-animation (~5 px horizontal jump) and keeps the header line / glass bar flush to the
+   right edge. Non-chat views reserve the gutter without painting an empty scrollbar. */
+html:not(.platform-phone) [data-surface="main"]:has(header[data-surface="bar"]) {
+  overflow-y: scroll;
+}
+@supports (scrollbar-gutter: stable) {
+  html:not(.platform-phone) [data-surface="main"]:not(:has(header[data-surface="bar"])) {
+    scrollbar-gutter: stable;
+  }
+}
 [data-surface="main"]:has(header[data-surface="bar"]) {
   scrollbar-width: auto;
   scrollbar-color: auto;
@@ -328,7 +365,7 @@ html.quick-window body {
 html[data-theme="glass"] {
   --background: oklch(0.17 0.012 270 / 40%);
   --card: oklch(1 0 0 / 6%);
-  --popover: oklch(0.2 0.012 270 / 50%);
+  --popover: oklch(0.18 0.012 270 / 74%);
   --secondary: oklch(1 0 0 / 10%);
   --muted: oklch(1 0 0 / 10%);
   --accent: oklch(1 0 0 / 13%);
@@ -531,6 +568,7 @@ html[data-theme="glass"] [data-surface="main"] {
    image again (one refraction for the whole content, not one per card). */
 html[data-theme="glass"][data-wallpaper] {
   --sidebar: oklch(0.14 0.014 270 / 46%);
+  --popover: oklch(0.16 0.014 270 / 82%);
   --glass-bar: oklch(0.12 0.014 270);
   --glass-plate-frost: blur(18px) saturate(150%);
   --glass-plate: url(#neuron-liquid) blur(18px) saturate(150%);
@@ -563,12 +601,22 @@ html[data-theme="glass"][data-wallpaper] [data-surface="bar"]:not(header) {
 html[data-theme="glass"][data-wallpaper] [data-surface="bar-fade"] {
   display: none;
 }
-html[data-theme="glass"][data-wallpaper] [data-surface="bar"] [data-slot="input-group"] {
+html[data-theme="glass"][data-wallpaper] [data-surface="bar"] [data-slot="input-group"],
+html[data-theme="glass"][data-wallpaper] [data-surface="bar"]:not(header) .bg-card {
   background-color: oklch(0.17 0.014 270);
+  border-color: var(--glass-rim);
+}
+html[data-theme="glass"] [data-slot="dropdown-menu-separator"] {
+  background-color: var(--glass-rim);
 }
 /* Code and command output: a dark well, whatever is behind (red / grey text on light clouds otherwise). */
 html[data-theme="glass"] pre {
   background-color: oklch(0.13 0.012 270 / 62%);
+}
+/* Floating sheets (mobile sidebar, mobile Threads live) sit on top of UI controls rather than beside them:
+   use the denser popover tint instead of `bg-sidebar` so buttons behind the drawer don't bleed through its header. */
+html[data-theme="glass"] [data-slot="sheet-content"] {
+  background-color: var(--popover);
 }
 html[data-theme="glass"] [data-surface="panel"] {
   border-width: 0;

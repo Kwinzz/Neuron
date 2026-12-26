@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
-import { STATUS, TONE_TEXT } from "@/lib/status";
+import { statusMeta, TONE_TEXT } from "@/lib/status";
 import { useLive } from "@/stores/live";
 import { useUi } from "@/stores/ui";
 import { RelativeTime } from "./RelativeTime";
@@ -19,7 +19,7 @@ interface ProjectChatRowProps {
 export const ProjectChatRow = memo(function ProjectChatRow({ thread }: ProjectChatRowProps) {
   const live = useLive((s) => s.threads[thread.id]);
   const th = live ?? thread;
-  const meta = STATUS[th.status];
+  const meta = statusMeta(th.status);
 
   const openChat = () => {
     useUi.getState().focusThread(th.id);
@@ -40,8 +40,8 @@ export const ProjectChatRow = memo(function ProjectChatRow({ thread }: ProjectCh
       onKeyDown={handleKeyDown}
       className="cursor-pointer transition-colors duration-150 outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
     >
-      {/* w-full + max-w-0: the title column absorbs the free width and truncates instead of overflowing. */}
-      <TableCell className="w-full max-w-0">
+      {/* w-full + min-w-36 + max-w-0: title absorbs free width and truncates without ever collapsing to 0 px. */}
+      <TableCell className="w-full min-w-36 max-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-medium text-foreground" title={th.title}>
             {th.title || t("common.untitledChat")}
@@ -60,7 +60,7 @@ export const ProjectChatRow = memo(function ProjectChatRow({ thread }: ProjectCh
           <span className={TONE_TEXT[meta.tone]}>{meta.label}</span>
         </Badge>
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="hidden text-right @lg/project-chats:table-cell">
         <RelativeTime ts={th.updatedAt} className="text-xs text-muted-foreground" />
       </TableCell>
     </TableRow>

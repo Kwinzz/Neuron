@@ -12,7 +12,9 @@ import { deviceOfThread } from "@/lib/deviceRouting";
 import { shouldCloseSubagentOnToolResult } from "./agentGraphReducer";
 import { nextFrame } from "@/lib/frame";
 import { stripAppDirectives } from "@/lib/appDirectives";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
+import { toolSummary } from "@/views/chat/toolLabels";
+import type { JsonValue } from "@/bindings/serde_json/JsonValue";
 
 export type TermLineKind = "tool" | "text" | "thinking" | "permission" | "status" | "error";
 export type TermLineState = "running" | "ok" | "error";
@@ -100,15 +102,24 @@ function str(value: unknown): string | null {
 
 /** Short description of a tool call from its input (fallback when the backend gave no activity). */
 function describeInput(name: string, input: unknown): string {
+  const summary = toolSummary(name, (input ?? null) as JsonValue);
+  if (summary) return `${name} ${oneLine(summary)}`;
   if (input && typeof input === "object") {
     const o = input as Record<string, unknown>;
     const pick =
       str(o.command) ??
+      str(o.CommandLine) ??
       str(o.file_path) ??
       str(o.path) ??
+      str(o.Path) ??
+      str(o.AbsolutePath) ??
+      str(o.TargetFile) ??
+      str(o.DirectoryPath) ??
       str(o.pattern) ??
       str(o.url) ??
+      str(o.Url) ??
       str(o.query) ??
+      str(o.Query) ??
       str(o.description) ??
       str(o.Role) ??
       str(o.TypeName) ??
@@ -359,7 +370,7 @@ export const useActivity = create<ActivityState>((set, get) => {
           return;
         }
         case "ThreadStatusChanged": {
-          if (STATUS[event.status].active) return;
+          if (statusMeta(event.status).active) return;
           const map = get().subagents[threadId];
           if (!map) return;
           const running = Object.values(map).filter((sub) => sub.status === "running");

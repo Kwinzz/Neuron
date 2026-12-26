@@ -84,7 +84,7 @@ export function AntigravityInstallCard({ onMutated }: AntigravityInstallCardProp
       </CardHeader>
 
       <CardContent className="flex min-w-0 flex-col gap-3">
-        <form onSubmit={(e) => void handleInstall(e)} className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+        <form onSubmit={(e) => void handleInstall(e)} className="flex min-w-0 flex-col gap-2 @lg/extensions:flex-row @lg/extensions:items-center">
           <Input
             value={pluginRef}
             onChange={(e) => setPluginRef(e.target.value)}

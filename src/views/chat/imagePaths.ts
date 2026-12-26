@@ -1,3 +1,5 @@
+import { hasControlOrBidi, isUnsafeLocalPath, parseSafeFileUrl } from "../../components/markdown/security.ts";
+
 /** Image files an agent can point at in its answer. */
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|svg|avif)$/i;
 const MAX_PATHS = 24;
@@ -10,17 +12,30 @@ const CODE_SPAN = /`([^`\n]+)`/g;
 const BARE_PATH = /(?:^|[\s(["'])((?:[A-Za-z]:)?[^\s"'()<>[\]`|*]+\.(?:png|jpe?g|gif|webp|bmp|svg|avif))(?=$|[\s)"'\]]|[.,;:!?](?:\s|$))/gim;
 
 function clean(candidate: string): string | null {
-  // Keep leading `/` on Unix `file:///home/...` while stripping the 3rd slash before Windows drives `file:///C:/...`.
-  let path = candidate
-    .trim()
-    .replace(/^file:\/\/\/(?=[A-Za-z]:)/i, "")
-    .replace(/^file:\/\//i, "");
-  if (!path || /^(?:https?|data|blob):/i.test(path)) return null;
-  try {
-    path = decodeURI(path); // markdown links encode spaces as %20
-  } catch {
-    // keep as is
+  const trimmed = candidate.trim();
+  if (!trimmed || hasControlOrBidi(trimmed) || /[\r\n\t]/.test(trimmed)) return null;
+
+  let path: string;
+  if (/^file:/i.test(trimmed)) {
+    const safe = parseSafeFileUrl(trimmed);
+    if (!safe) return null;
+    path = safe;
+  } else {
+    // Reject UNC shares (`//host`, `\\host`), Windows device paths (`\\?\`, `\\.\`), and any URL scheme (`http:`, `ftp:`, `smb:`, `javascript:`, etc.).
+    if (/^(?:\/\/|\\\\)/.test(trimmed)) return null;
+    if (/^[A-Za-z][A-Za-z0-9+.-]+:/.test(trimmed)) return null;
+    try {
+      path = decodeURIComponent(trimmed); // decode %20 as well as encoded traversal/control sequences so checks apply to the real path
+    } catch {
+      try {
+        path = decodeURI(trimmed);
+      } catch {
+        path = trimmed;
+      }
+    }
   }
+
+  if (isUnsafeLocalPath(path)) return null;
   return IMAGE_EXT.test(path) ? path : null;
 }
 

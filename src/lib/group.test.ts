@@ -9,6 +9,7 @@ function group(...statuses: ThreadStatus[]): GroupState {
   return {
     phase: "running",
     maxTurns: 6,
+    workUntil: null,
     tasks: [],
     members: statuses.map((status, i) => ({
       threadId: `m${i}`,

@@ -263,9 +263,18 @@ export function DraftChat({
     [splitDevices],
   );
 
+  const hasAntigravity = useMemo(() => members.some((m) => m.agent === "antigravity"), [members]);
   const toolbar = useMemo(
-    () => <ChatSettingsBar value={settings} onChange={onSettings} device={aiDevice} permissionsOnly={isGroup} />,
-    [aiDevice, isGroup, onSettings, settings],
+    () => (
+      <ChatSettingsBar
+        value={settings}
+        onChange={onSettings}
+        device={aiDevice}
+        permissionsOnly={isGroup}
+        hasAntigravity={hasAntigravity}
+      />
+    ),
+    [aiDevice, hasAntigravity, isGroup, onSettings, settings],
   );
 
   return (

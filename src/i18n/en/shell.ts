@@ -162,6 +162,8 @@ const shell: Translation<typeof fr> = {
   statusReadingFile: "Reading {file}",
   statusEditingFile: "Editing {file}",
   statusRunningDetail: "Running: {detail}",
+  statusQuestion: "Waiting for your answer",
+  termQuestion: "Question asked",
   statusApprovalDetail: "Approval: {detail}",
   statusErrorDetail: "Error: {detail}",
   // lib/shortcuts

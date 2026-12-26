@@ -41,10 +41,10 @@ export function OutputBlock({ text, maxLines = 60, tone = "default" }: OutputBlo
   }, [text, maxLines, expanded]);
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <pre
         className={cn(
-          "max-h-[360px] overflow-auto rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre select-text",
+          "max-h-[360px] overflow-auto [overflow-anchor:none] rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre select-text",
           tone === "danger" ? "text-destructive" : "text-muted-foreground",
         )}
       >
@@ -57,7 +57,7 @@ export function OutputBlock({ text, maxLines = 60, tone = "default" }: OutputBlo
             variant="link"
             size="xs"
             onClick={() => setExpanded((v) => !v)}
-            className="h-auto px-0 text-muted-foreground transition-colors hover:text-foreground active:scale-95"
+            className="h-auto px-0 text-muted-foreground transition-colors hover:text-foreground active:translate-y-0"
           >
             {expanded ? t("chat.collapse") : t("chat.showAllLines", { n: totalLines })}
           </Button>

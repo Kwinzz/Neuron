@@ -4,6 +4,7 @@ import { cn } from "cn";
 import type { ChatItem } from "@/bindings/ChatItem";
 import type { GroupAuthor } from "@/bindings/GroupAuthor";
 import type { GroupWork } from "@/bindings/GroupWork";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
@@ -14,10 +15,11 @@ export const MemberWork = memo(function MemberWork({ author, work }: { author: G
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<ChatItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const ready = items !== null || error !== null;
 
-  const toggle = () => {
-    setOpen(!open);
-    if (open || items) return;
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next || items) return;
     setError(null);
     ipc
       .groupWork(author.threadId, work.fromSeq, work.toSeq)
@@ -26,30 +28,45 @@ export const MemberWork = memo(function MemberWork({ author, work }: { author: G
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-2 pt-1">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={toggle}
-        className="-ml-1 inline-flex w-fit max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-xs text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+    <Collapsible open={open} onOpenChange={handleOpenChange} className="flex min-w-0 flex-col pt-1">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="-ml-1 inline-flex h-6 w-fit max-w-full cursor-pointer items-center gap-1 rounded-md px-1 text-xs leading-4 text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 origin-center transition-transform duration-150 ease-snappy",
+              open ? "rotate-90" : "rotate-0",
+            )}
+          />
+          <span className="truncate">
+            {t("chat.groupActions", { n: work.tools })}
+            {work.files > 0 && ` · ${t("chat.groupFiles", { n: work.files })}`}
+          </span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent
+        className={cn(
+          "overflow-hidden [overflow-anchor:none] duration-150 ease-snappy data-[state=closed]:animate-collapsible-up",
+          // Only animate height on open once items are cached: while loading, a Skeleton -> Timeline height change
+          // would otherwise be clipped at the skeleton's height until the animation ends.
+          ready && "data-[state=open]:animate-collapsible-down",
+        )}
       >
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-150", open && "rotate-90")} aria-hidden />
-        <span className="truncate">
-          {t("chat.groupActions", { n: work.tools })}
-          {work.files > 0 && ` · ${t("chat.groupFiles", { n: work.files })}`}
-        </span>
-      </button>
-      {open && (
-        <div className="flex min-w-0 flex-col gap-3 border-l pl-3">
-          {error ? (
-            <p className="text-xs text-destructive">{error}</p>
-          ) : items ? (
-            <Timeline items={items} threadId={author.threadId} agent={author.agent} active={false} embedded />
-          ) : (
-            <Skeleton className="h-8 w-full rounded-lg" />
-          )}
+        <div className="pt-2 animate-in fade-in-0 duration-150">
+          <div className="flex min-w-0 flex-col gap-3 border-l pl-3">
+            {error ? (
+              <p className="text-xs text-destructive">{error}</p>
+            ) : items ? (
+              <Timeline items={items} threadId={author.threadId} agent={author.agent} active={false} embedded />
+            ) : (
+              <Skeleton className="h-8 w-full rounded-lg" />
+            )}
+          </div>
         </div>
-      )}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 });

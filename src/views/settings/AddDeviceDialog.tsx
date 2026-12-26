@@ -165,14 +165,25 @@ export function AddDeviceDialog({ open, onOpenChange }: AddDeviceDialogProps) {
     setPairError(null);
   };
 
+  const busy = submitting || inviteSubmitting;
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!submitting && !inviteSubmitting) onOpenChange(next);
+        if (!busy) onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        showCloseButton={!busy}
+        onEscapeKeyDown={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        className="max-h-[90vh] overflow-y-auto sm:max-w-md"
+      >
         {selected === null ? (
           <>
             <DialogHeader>

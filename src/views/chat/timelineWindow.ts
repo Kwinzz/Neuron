@@ -1,9 +1,9 @@
 import type { ChatItem } from "../../bindings/ChatItem.ts";
 
 /** Initial number of timeline items rendered when opening a long chat. */
-export const TIMELINE_WINDOW_INITIAL = 80;
-/** Number of earlier items prepended each time the user scrolls near the top. */
-export const TIMELINE_WINDOW_STEP = 80;
+export const TIMELINE_WINDOW_INITIAL = 40;
+/** Earlier items prepended each time the user scrolls near the top: few, creating them must not freeze the page. */
+export const TIMELINE_WINDOW_STEP = 16;
 /** Lookback budget (in items) to align the window start cleanly on a user turn boundary. */
 const TURN_ALIGN_LOOKBACK = 16;
 /** Recent FileEditBlock tool items kept open by default even across earlier turns. */

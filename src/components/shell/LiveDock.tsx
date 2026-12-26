@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNow } from "@/hooks/useNow";
 import { t } from "@/i18n";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 import { selectDockIds, useLive } from "@/stores/live";
 import { useLayout } from "@/stores/layout";
 import { useUi } from "@/stores/ui";
@@ -34,8 +34,8 @@ function useDockIds(): string[] {
 export function LiveDock() {
   const open = useUi((s) => s.dockOpen);
   const isMobile = useIsMobile();
-  // Capped in CSS so a small window keeps room for the chat without losing the chosen width.
-  const width = useLayout((s) => `min(${s.dockWidth}px, 50vw)`);
+  // Capped against the workspace container (excluding the sidebar) so the dock never outweighs the main view on 960x600.
+  const width = useLayout((s) => `min(${s.dockWidth}px, 42cqw)`);
   const [resizing, setResizing] = useState(false);
   const [rendered, setRendered] = useState(open);
   if (open && !rendered) setRendered(true);
@@ -93,9 +93,9 @@ export function LiveDock() {
 
 function DockInner() {
   const ids = useDockIds();
-  const activeCount = useLive((s) => Object.values(s.threads).filter((t) => t.groupId === null && STATUS[t.status].active).length);
+  const activeCount = useLive((s) => Object.values(s.threads).filter((t) => t.groupId === null && statusMeta(t.status).active).length);
   const finishedIds = useLive(
-    useShallow((s) => ids.filter((id) => s.threads[id] && !STATUS[s.threads[id].status].active)),
+    useShallow((s) => ids.filter((id) => s.threads[id] && !statusMeta(s.threads[id].status).active)),
   );
   const projectId = useUi((s) => s.selectedProjectId);
 

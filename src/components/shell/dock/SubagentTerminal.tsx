@@ -6,6 +6,7 @@ import { type MessageKey, t } from "@/i18n";
 import { formatTokens } from "@/lib/format";
 import { formatModelShort } from "@/lib/models";
 import { EMPTY_LINES, type SubagentInfo, type TermLine, useActivity } from "@/stores/activity";
+import { toolLabel } from "@/views/chat/toolMeta";
 import { subagentMeta } from "./subagentMeta";
 import { TermLineView } from "./TermLineView";
 
@@ -107,7 +108,7 @@ export const SubagentTerminal = memo(function SubagentTerminal({ threadId, sub }
                 </div>
               ))
             ) : (
-              <div className="truncate">{sub.lastTool ?? t("shell.subStarting")}</div>
+              <div className="truncate">{sub.lastTool ? toolLabel(sub.lastTool) : t("shell.subStarting")}</div>
             )
           ) : (
             taskLines.map((line) => <TermLineView key={line.id} line={line} showResult={false} />)

@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { toast } from "@/stores/toast";
 import { EXTENSION_AGENTS } from "./extensionMeta";
@@ -183,8 +183,23 @@ export function AddMcpDialog({
     (transport === "stdio" ? command.trim().length > 0 : url.trim().length > 0);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-4 sm:max-w-lg">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && submitting) return;
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        className="flex max-h-[88vh] flex-col gap-4 sm:max-w-lg"
+        showCloseButton={!submitting}
+        onEscapeKeyDown={(e) => {
+          if (submitting) e.preventDefault();
+        }}
+        onPointerDownOutside={(e) => {
+          if (submitting) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("extensions.addMcpTitle")}</DialogTitle>
           <DialogDescription>{t("extensions.addMcpDescription")}</DialogDescription>
@@ -216,7 +231,7 @@ export function AddMcpDialog({
                     )}
                   >
                     <AgentLogo agent={a} size={14} />
-                    <span className="truncate">{AGENTS[a].short}</span>
+                    <span className="truncate">{agentMeta(a).short}</span>
                   </button>
                 ))}
               </div>
@@ -249,7 +264,7 @@ export function AddMcpDialog({
                   </ToggleGroup>
                 ) : (
                   <p className="rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground">
-                    {t("extensions.addMcpScopeGlobalOnly", { agent: AGENTS[agent].label })}
+                    {t("extensions.addMcpScopeGlobalOnly", { agent: agentMeta(agent).label })}
                   </p>
                 )}
               </div>
@@ -449,7 +464,15 @@ function KeyValueList({
                 variant="ghost"
                 size="icon-sm"
                 className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                onClick={() => onRemove(row.id)}
+                onClick={(e) => {
+                  const dialog = e.currentTarget.closest<HTMLElement>('[data-slot="dialog-content"]');
+                  onRemove(row.id);
+                  requestAnimationFrame(() => {
+                    if (!document.activeElement || document.activeElement === document.body) {
+                      dialog?.querySelector<HTMLElement>("input, button:not([disabled])")?.focus({ preventScroll: true });
+                    }
+                  });
+                }}
                 aria-label={t("common.delete")}
               >
                 <Trash2 className="size-3.5" aria-hidden />

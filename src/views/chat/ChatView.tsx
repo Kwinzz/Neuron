@@ -93,10 +93,11 @@ function AgentChatView({ threadId, onBack, viewTab: controlledViewTab, onViewTab
   const error = thread?.error ?? null;
   const items = thread?.items ?? EMPTY_ITEMS;
   const last = items[items.length - 1];
-  // "Working" while the agent is busy and nothing is streaming / waiting on the user.
+  // "Working" while the agent is busy and nothing is streaming / revealing / waiting on the user.
+  // Checking `revealing` avoids duplicating "Working..." under a completed Codex message still typing out.
   const working =
     active &&
-    !(last && (last.kind === "text" || last.kind === "thinking") && last.streaming) &&
+    !(last && (last.kind === "text" || last.kind === "thinking") && (last.streaming || (last.kind === "text" && revealing))) &&
     !(last && last.kind === "permission" && last.state === "pending");
 
   useEffect(() => {

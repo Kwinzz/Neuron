@@ -72,7 +72,7 @@ export function describeStatus(status: ThreadStatus, detail: string | null | und
     case "running":
       return t("shell.statusRunningDetail", { detail });
     case "awaiting_approval":
-      return t("shell.statusApprovalDetail", { detail });
+      return detail === "AskUserQuestion" ? t("shell.statusQuestion") : t("shell.statusApprovalDetail", { detail });
     case "error":
       return t("shell.statusErrorDetail", { detail });
     default:

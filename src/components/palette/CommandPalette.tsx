@@ -49,7 +49,7 @@ import { formatRelative } from "@/lib/format";
 import { fuzzyScore, normalize } from "@/lib/fuzzy";
 import { ipc, ipcErrorMessage, isTauri } from "@/lib/ipc";
 import { openFolder } from "@/lib/openFolder";
-import { STATUS, describeStatus } from "@/lib/status";
+import { statusMeta, describeStatus } from "@/lib/status";
 import { useChat } from "@/stores/chat";
 import { useChatDeletion } from "@/stores/chatDeletion";
 import { useDashboard } from "@/stores/dashboard";
@@ -57,7 +57,7 @@ import { useLive } from "@/stores/live";
 import { useNav } from "@/stores/nav";
 import { useNewProject } from "@/stores/newProject";
 import { toast } from "@/stores/toast";
-import { type SettingsSection, useUi } from "@/stores/ui";
+import { type SettingsSection, type View, useUi } from "@/stores/ui";
 import { SETTINGS_SECTIONS } from "@/views/settings/SettingsNav";
 import { MessageSnippet } from "./MessageSnippet";
 
@@ -103,6 +103,16 @@ export function CommandPalette() {
   const open = useUi((s) => s.paletteOpen);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const afterCloseRef = useRef<(() => void | Promise<void>) | null>(null);
+  /** Screen shown when the palette opened: a command that opened another one lets it place the focus. */
+  const openedOnRef = useRef<View | null>(null);
+
+  useEffect(
+    () =>
+      useUi.subscribe((state, previous) => {
+        if (state.paletteOpen && !previous.paletteOpen) openedOnRef.current = state.view;
+      }),
+    [],
+  );
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) afterCloseRef.current = null;
@@ -111,9 +121,11 @@ export function CommandPalette() {
 
   const handleCloseAutoFocus = (e: Event) => {
     const fn = afterCloseRef.current;
-    if (!fn) return;
     afterCloseRef.current = null;
+    // Same screen: `Dialog` gives the focus back to where it was.
+    if (!fn && openedOnRef.current === useUi.getState().view) return;
     e.preventDefault();
+    if (!fn) return;
     window.requestAnimationFrame(() => {
       Promise.resolve(fn()).catch((err: unknown) =>
         toast({ tone: "danger", title: t("shell.paletteCommandFailed"), description: ipcErrorMessage(err) }),
@@ -174,7 +186,7 @@ function useCommands(): Command[] {
     if (activeThread) {
       const thisChatGroup = t("shell.paletteGroupThisChat");
       const threadId = activeThread.id;
-      const isRunning = STATUS[activeThread.status].active;
+      const isRunning = statusMeta(activeThread.status).active;
       const isPinned = activeThread.pinnedAt !== null;
       const isArchived = activeThread.archivedAt !== null;
       const inPlanMode = activeThread.permissionMode === "plan";
@@ -358,7 +370,7 @@ function useCommands(): Command[] {
     );
 
     for (const th of threads) {
-      const active = STATUS[th.status].active;
+      const active = statusMeta(th.status).active;
       list.push({
         id: `thread:${th.id}`,
         group: active ? t("shell.paletteGroupActiveChats") : t("shell.paletteGroupRecentChats"),
@@ -539,7 +551,7 @@ function PaletteContent({
   return (
     <CommandRoot shouldFilter={false} loop>
       <CommandInput value={query} onValueChange={setQuery} placeholder={t("shell.palettePlaceholder")} />
-      <CommandList className="max-h-[420px]">
+      <CommandList className="max-h-[min(420px,calc(66vh-6rem))]">
         <CommandEmpty className="animate-in fade-in-0 duration-150">
           {searchingMessages ? t("shell.paletteSearchingMessages") : t("shell.paletteNoResult", { query })}
         </CommandEmpty>

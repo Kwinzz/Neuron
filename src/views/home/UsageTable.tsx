@@ -9,7 +9,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { bucketTitle } from "@/lib/format";
 import { METRICS, type UsageMetric } from "./usageMetric";
 import type { UsageRow } from "./useUsageChartData";
@@ -32,7 +32,7 @@ export function UsageTable({ rows, presentAgents, range, metric }: UsageTablePro
             <TableHead>{t("home.colPeriod")}</TableHead>
             {presentAgents.map((agent) => (
               <TableHead key={agent} className="text-right">
-                {AGENTS[agent].label}
+                {agentMeta(agent).label}
               </TableHead>
             ))}
             <TableHead className="text-right">{t("home.total")}</TableHead>

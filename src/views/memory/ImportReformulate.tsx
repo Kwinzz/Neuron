@@ -6,7 +6,7 @@ import { AgentLogo } from "@/components/ui/AgentLogo";
 import { Button } from "@/components/ui/button";
 import { LiveTimer } from "@/components/ui/LiveTimer";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { useAccess } from "@/stores/access";
 import { REFORMULATE_MAX_CHARS } from "./importOrigins";
 import { locale, t } from "@/i18n";
@@ -91,7 +91,7 @@ export function ImportReformulate({
                 {installed.map((a) => (
                   <SelectItem key={a} value={a}>
                     <AgentLogo agent={a} size={14} className="shrink-0" />
-                    <span>{AGENTS[a].label}</span>
+                    <span>{agentMeta(a).label}</span>
                     {byAgent[a]?.loggedIn === false && (
                       <span className="text-xs text-muted-foreground">{t("memory.notSignedIn")}</span>
                     )}
@@ -118,7 +118,7 @@ export function ImportReformulate({
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {runningSince !== null && selected !== null ? (
           <>
-            {t("memory.rewritingBy", { agent: AGENTS[selected].label })}{" "}
+            {t("memory.rewritingBy", { agent: agentMeta(selected).label })}{" "}
             <LiveTimer startedAt={runningSince} className="text-xs" />
           </>
         ) : tooLong ? (

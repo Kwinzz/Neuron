@@ -11,6 +11,7 @@ import { formatTokens } from "@/lib/format";
 import { formatModelShort } from "@/lib/models";
 import { type GraphNodeStatus, ROOT_NODE_ID } from "./agentGraphLayout";
 import { GRAPH_STATUS_META, rootVisualMeta, subagentVisualMeta } from "./agentGraphMeta";
+import { toolLabel } from "./toolMeta";
 
 interface AgentNodeDetailsProps {
   chatAgent: AgentKind;
@@ -190,7 +191,7 @@ export const AgentNodeDetails = memo(function AgentNodeDetails({
               )}
               {selectedSub.lastTool && (
                 <span className="truncate font-mono text-[11px]">
-                  {t("chat.agentsLastTool", { tool: selectedSub.lastTool })}
+                  {t("chat.agentsLastTool", { tool: toolLabel(selectedSub.lastTool) })}
                 </span>
               )}
             </div>

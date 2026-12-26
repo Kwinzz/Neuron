@@ -111,14 +111,20 @@ export const MessageAttachments = memo(function MessageAttachments({
     return { images: imgs, files: rest };
   }, [items, brokenIds]);
 
-  const markBroken = useCallback((id: string) => {
-    setBrokenIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-  }, []);
+  const markBroken = useCallback(
+    (id: string) => {
+      setBrokenIds((prev) => {
+        if (prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      if (images.length <= 1 && images[0]?.id === id) {
+        setLightboxOpen(false);
+      }
+    },
+    [images],
+  );
 
   const openLightbox = useCallback((index: number) => {
     setLightboxIndex(index);

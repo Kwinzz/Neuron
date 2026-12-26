@@ -1,4 +1,4 @@
-/** Claude's `AskUserQuestion` input and answers. */
+/** `AskUserQuestion` input and answers (Claude Code; Antigravity's questions are translated to it). */
 import type { JsonValue } from "@/bindings/serde_json/JsonValue";
 import { arr, asObject, str } from "./json";
 
@@ -32,13 +32,15 @@ export function parseQuestions(input: JsonValue): Question[] {
   return out;
 }
 
+const unescape = (s: string) => s.replace(/\\(["\\])/g, "$1");
+
 /** Answers from the tool result: `The user answered: "Q1"="A1", "Q2"="A2". …` */
 export function parseAnswers(output: string | null): Map<string, string> {
   const answers = new Map<string, string>();
   if (!output) return answers;
   const pair = /"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g;
   for (const m of output.matchAll(pair)) {
-    if (m[1] !== undefined && m[2] !== undefined) answers.set(m[1], m[2]);
+    if (m[1] !== undefined && m[2] !== undefined) answers.set(unescape(m[1]), unescape(m[2]));
   }
   return answers;
 }

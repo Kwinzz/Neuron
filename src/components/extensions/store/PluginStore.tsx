@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Loader2, Plus, RefreshCw, Search, Store, TriangleAlert, X } from "lucide-react";
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatInteger } from "@/lib/format";
 import { CardEmpty } from "@/views/project/CardEmpty";
 import { SettingSwitch } from "@/views/settings/SettingSwitch";
@@ -37,6 +37,7 @@ interface PluginStoreProps {
 /** Searchable plugin store tab: Claude Code, Antigravity & Codex catalogs, Antigravity direct install, and sources. */
 export function PluginStore({ onMutated }: PluginStoreProps) {
   const hideInstalledId = useId();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [agent, setAgent] = useState<AgentKind | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -117,29 +118,40 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
               key={a}
               active={agent === a}
               onClick={() => handleAgentChange(a)}
-              label={AGENTS[a].short}
+              label={agentMeta(a).short}
               agent={a}
             />
           ))}
         </div>
 
         {/* Search input */}
-        <div className="relative min-w-44 flex-1 sm:max-w-60">
+        <div className="relative min-w-44 flex-1 @xl/extensions:max-w-60">
           <Search
             className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
             aria-hidden
           />
           <Input
+            ref={searchInputRef}
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && searchInput) {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearchInput("");
+              }
+            }}
             placeholder={t("extensions.storeSearchPlaceholder")}
             className="h-8 pl-8 pr-7 text-xs"
           />
           {searchInput && (
             <button
               type="button"
-              onClick={() => setSearchInput("")}
+              onClick={() => {
+                setSearchInput("");
+                searchInputRef.current?.focus();
+              }}
               aria-label={t("common.close")}
               className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"
             >
@@ -238,7 +250,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
         <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" aria-hidden />
           {t("extensions.storeCatalogPending", {
-            agents: pendingAgents.map((a) => AGENTS[a].label).join(", "),
+            agents: pendingAgents.map((a) => agentMeta(a).label).join(", "),
           })}
         </p>
       )}
@@ -271,7 +283,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
 
       {/* Catalog grid / skeleton / empty */}
       {loading && items.length === 0 ? (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 @xl/extensions:grid-cols-2">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-[118px] rounded-lg" />
           ))}
@@ -310,7 +322,7 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
         <>
           <ul
             className={cn(
-              "grid gap-2 transition-opacity duration-150 sm:grid-cols-2",
+              "grid gap-2 transition-opacity duration-150 @xl/extensions:grid-cols-2",
               loading && "opacity-60",
             )}
           >
@@ -355,6 +367,13 @@ export function PluginStore({ onMutated }: PluginStoreProps) {
         plugin={installTarget}
         onOpenChange={(open) => {
           if (!open) setInstallTarget(null);
+        }}
+        onCloseAutoFocus={(e) => {
+          const sheet = document.querySelector<HTMLElement>('[data-slot="sheet-content"][data-state="open"]');
+          if (!sheet) return;
+          e.preventDefault();
+          const btn = sheet.querySelector<HTMLElement>("button:not([disabled])");
+          (btn ?? sheet).focus({ preventScroll: true });
         }}
         onInstalled={handleInstalled}
       />

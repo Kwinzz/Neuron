@@ -23,7 +23,8 @@ import type { SlashCommand } from "@/bindings/SlashCommand";
 import { TOGGLE_PLAN_EVENT } from "@/components/chat/ModeSwitch";
 import { MentionMenu, type MentionOption } from "@/components/chat/MentionMenu";
 import { SlashMenu } from "@/components/chat/SlashMenu";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
+import { parseAppCommand } from "@/lib/appCommands";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { mentionAt } from "@/lib/group";
 import { fuzzyScore, normalize } from "@/lib/fuzzy";
@@ -52,6 +53,7 @@ import { PASTE_ATTACHMENTS_EVENT, type PastedAttachments } from "@/lib/pasteGuar
 import { IS_LINUX, IS_PHONE_APP, IS_WINDOWS } from "@/lib/platform";
 import { useTheme } from "@/stores/theme";
 import { toast } from "@/stores/toast";
+import { useUi } from "@/stores/ui";
 import { useChat } from "@/stores/chat";
 import { NewMessagesPill } from "./NewMessagesPill";
 import { TaskPlanBar } from "./TaskPlanBar";
@@ -59,6 +61,8 @@ import { locale, t } from "@/i18n";
 
 /** Pointer travel (px) before a press on the top edge counts as a resize drag. */
 const RESIZE_DRAG_THRESHOLD = 3;
+/** Client-side ceiling matching `src-tauri/src/attachments.rs::MAX_BYTES` so oversized pastes fail instantly. */
+const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 /** ArrayBuffer → base64, in chunks (no stack overflow on large images). */
 function toBase64(buffer: ArrayBuffer): string {
@@ -223,10 +227,11 @@ export const Composer = memo(function Composer({
     const q = normalize(mentionQuery);
     const everyone: MentionOption = { handle: t("chat.mentionEveryone"), agent: null };
     return [...mentionable, everyone].filter(
-      (o) => normalize(o.handle).includes(q) || (o.agent !== null && normalize(AGENTS[o.agent].label).startsWith(q)),
+      (o) => normalize(o.handle).includes(q) || (o.agent !== null && normalize(agentMeta(o.agent).label).startsWith(q)),
     );
   }, [mentionQuery, mentionable]);
   const mentionOpen = mentionOptions.length > 0;
+  const safeMentionIndex = mentionOptions.length > 0 ? Math.min(mentionIndex, mentionOptions.length - 1) : 0;
   useEffect(() => setMentionIndex(0), [mentionQuery]);
   const pickMention = (option: MentionOption) => {
     const el = textareaRef.current;
@@ -237,7 +242,23 @@ export const Composer = memo(function Composer({
   };
   const cwd = slashCwd !== undefined ? slashCwd : liveCwd;
   const slashEntry = useSlash((st) => (agent ? st.entries[slashKey(agent, cwd, device)] : undefined));
-  const slashCommands = slashEntry?.commands ?? EMPTY_COMMANDS;
+  const cliCommands = slashEntry?.commands ?? EMPTY_COMMANDS;
+  // Neuron's own commands (`runAppCommand`) replace the CLI's: agy's `/plan` leaves the chat's mode as it is.
+  const slashCommands = useMemo<SlashCommand[]>(() => {
+    if (!threadId || cliCommands.length === 0) return cliCommands;
+    const own = (name: string, description: string, argumentHint: string | null): SlashCommand => ({
+      name,
+      description,
+      argumentHint,
+      kind: "command",
+      subcommands: [],
+    });
+    return [
+      own("new", t("chat.slashNew"), null),
+      own("plan", t("chat.slashPlan"), t("chat.slashPlanHint")),
+      ...cliCommands.filter((c) => c.name !== "new" && c.name !== "plan"),
+    ];
+  }, [threadId, cliCommands]);
   const topSlashMatch = /^\/(\S*)$/.exec(value);
   const subSlashMatch = !topSlashMatch ? /^\/(\S+)\s+(\S*)$/.exec(value) : null;
   const subSlashCmd = subSlashMatch?.[1] ?? null;
@@ -266,6 +287,8 @@ export const Composer = memo(function Composer({
     () => (slashOpen ? rankCommands(slashSource, slashQuery ?? "") : EMPTY_COMMANDS),
     [slashOpen, slashSource, slashQuery],
   );
+  const safeSlashIndex = slashFiltered.length > 0 ? Math.min(slashIndex, slashFiltered.length - 1) : 0;
+  const slashHasListbox = slashOpen && (slashFiltered.length > 0 || (slashEntry?.loading ?? true));
   const slashActivePrefix = !isGroup && (topSlashMatch !== null || subSlashMatch !== null);
   useEffect(() => {
     if (slashActivePrefix && agent) useSlash.getState().load(agent, cwd, device);
@@ -295,6 +318,14 @@ export const Composer = memo(function Composer({
   const pendingCaretEndRef = useRef(value.length > 0);
   const fetchingHistoryRef = useRef(false);
   const draftIdRef = useRef(draftId);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (historyProjectRef.current !== projectId) {
     historyProjectRef.current = projectId;
@@ -310,6 +341,9 @@ export const Composer = memo(function Composer({
       pendingCaretEndRef.current = nextText.length > 0;
       setValue(nextText);
       setAttachments(saved?.attachments ?? []);
+      setSlashDismissedAt(null);
+      setMentionDismissedAt(null);
+      setDragging(false);
       return;
     }
     useDrafts.getState().set(draftId, { text: value, attachments });
@@ -555,6 +589,26 @@ export const Composer = memo(function Composer({
 
   const canSend = (value.trim().length > 0 || attachments.length > 0) && importing === 0 && !submitting;
 
+  /** `/new`, `/plan`: the message left to send, or null when there is none. */
+  const runAppCommand = async (id: string, text: string, files: Attachment[]): Promise<string | null> => {
+    const command = parseAppCommand(text);
+    if (!command) return text;
+    if (command.name === "new") {
+      if (command.rest || files.length > 0) {
+        useDrafts.getState().set(draftKey(null, projectId), { text: command.rest, attachments: files });
+      }
+      useUi.getState().startChat(projectId, agent, projectId ? undefined : (device ?? undefined));
+      return null;
+    }
+    const live = useLive.getState().threads[id];
+    if (live && live.permissionMode !== "plan") {
+      const { model, effort } = live;
+      const chat = await ipc.updateThreadSettings(id, { model, effort, permissionMode: "plan", planAutoApprove: false });
+      useLive.getState().hydrate([chat]);
+    }
+    return command.rest || (files.length > 0 ? "" : null);
+  };
+
   const sendCurrent = async () => {
     const trimmed = value.trim();
     if (!canSend || submittingRef.current) return;
@@ -572,11 +626,17 @@ export const Composer = memo(function Composer({
     onSent();
 
     try {
-      const ok = submit
-        ? await submit(trimmed, sentAttachments)
-        : threadId
-          ? await useChat.getState().send(threadId, trimmed, sentAttachments)
-          : false;
+      let ok = false;
+      if (submit) {
+        ok = await submit(trimmed, sentAttachments);
+      } else if (threadId) {
+        const message = await runAppCommand(threadId, trimmed, sentAttachments).catch((err: unknown) => {
+          toast({ tone: "danger", title: t("chat.settingNotApplied"), description: ipcErrorMessage(err) });
+          return undefined;
+        });
+        ok =
+          message === null || (message !== undefined && (await useChat.getState().send(threadId, message, sentAttachments)));
+      }
       if (!ok) {
         const existing = useDrafts.getState().drafts[targetKey];
         if (!existing || (existing.text === "" && existing.attachments.length === 0)) {
@@ -598,15 +658,27 @@ export const Composer = memo(function Composer({
 
   /** Run an import, showing `count` skeleton tiles meanwhile. */
   const addAttachments = useCallback(async (count: number, load: () => Promise<Attachment[]>) => {
+    const targetDraftId = draftIdRef.current;
     setImporting((n) => n + count);
     try {
       const added = await load();
-      setAttachments((current) => [...current, ...added]);
+      if (added.length === 0) return;
+      if (mountedRef.current && draftIdRef.current === targetDraftId) {
+        setAttachments((current) => [...current, ...added]);
+      } else {
+        const existing = useDrafts.getState().drafts[targetDraftId];
+        useDrafts.getState().set(targetDraftId, {
+          text: existing?.text ?? "",
+          attachments: [...(existing?.attachments ?? []), ...added],
+        });
+      }
     } catch (err) {
       toast({ tone: "danger", title: t("chat.attachmentRejected"), description: ipcErrorMessage(err) });
     } finally {
-      setImporting((n) => Math.max(0, n - count));
-      if (!IS_PHONE_APP) textareaRef.current?.focus();
+      if (mountedRef.current) {
+        setImporting((n) => Math.max(0, n - count));
+        if (!IS_PHONE_APP && draftIdRef.current === targetDraftId) textareaRef.current?.focus();
+      }
     }
   }, []);
 
@@ -693,16 +765,46 @@ export const Composer = memo(function Composer({
             .filter((file): file is File => file !== null);
     if (files.length === 0) return;
     e.preventDefault();
-    void addAttachments(files.length, () =>
-      Promise.all(
-        files.map(async (file) =>
+    const accepted: File[] = [];
+    for (const file of files) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        const mb = Math.ceil(file.size / (1024 * 1024));
+        toast({
+          tone: "danger",
+          title: t("chat.attachmentRejected"),
+          description: `${pastedName(file)} (${mb} MB > 50 MB)`,
+        });
+      } else {
+        accepted.push(file);
+      }
+    }
+    if (accepted.length === 0) return;
+    void addAttachments(accepted.length, async () => {
+      const results = await Promise.allSettled(
+        accepted.map(async (file) =>
           ipc.pasteAttachment(pastedName(file), file.type, toBase64(await file.arrayBuffer())),
         ),
-      ),
-    );
+      );
+      const ok: Attachment[] = [];
+      for (const r of results) {
+        if (r.status === "fulfilled") ok.push(r.value);
+        else toast({ tone: "danger", title: t("chat.attachmentRejected"), description: ipcErrorMessage(r.reason) });
+      }
+      return ok;
+    });
   };
 
-  const removeAttachment = (id: string) => setAttachments((current) => current.filter((a) => a.id !== id));
+  const removeAttachment = (id: string) => {
+    setAttachments((current) => current.filter((a) => a.id !== id));
+    if (!IS_PHONE_APP) {
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!active || active === document.body || active === document.documentElement) {
+          textareaRef.current?.focus({ preventScroll: true });
+        }
+      });
+    }
+  };
 
   const recallOlder = async () => {
     if (historyRef.current === null) {
@@ -777,7 +879,7 @@ export const Composer = memo(function Composer({
     }
 
     if (mentionOpen) {
-      const option = mentionOptions[mentionIndex];
+      const option = mentionOptions[safeMentionIndex];
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -787,7 +889,10 @@ export const Composer = memo(function Composer({
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const n = mentionOptions.length;
-        setMentionIndex((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
+        setMentionIndex((i) => {
+          const base = Math.min(i, n - 1);
+          return e.key === "ArrowDown" ? (base + 1) % n : (base - 1 + n) % n;
+        });
         return;
       }
       if (option && ((e.key === "Tab" && !e.shiftKey) || (e.key === "Enter" && !e.shiftKey))) {
@@ -798,22 +903,33 @@ export const Composer = memo(function Composer({
     }
 
     if (slashOpen) {
-      const active = slashFiltered[slashIndex];
+      const active = slashFiltered[safeSlashIndex];
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation(); // Échap closes the menu, it must not stop the agent
         setSlashDismissedAt(value);
         return;
       }
-      if (active && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const n = slashFiltered.length;
-        setSlashIndex((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
+        if (n > 0) {
+          setSlashIndex((i) => {
+            const base = Math.min(i, n - 1);
+            return e.key === "ArrowDown" ? (base + 1) % n : (base - 1 + n) % n;
+          });
+        }
         return;
       }
-      // Tab completes; Entrée completes too, unless the command (or subcommand) is already fully typed (then it sends).
+      // Tab without Shift completes (or stays in the composer when the list is empty); Shift+Tab toggles Plan mode.
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault();
+        if (active) pickSlash(active);
+        return;
+      }
+      // Entrée completes too, unless the command (or subcommand) is already fully typed (then it sends).
       const exactMatch = slashParentName ? value === `/${slashParentName} ${active?.name}` : value === `/${active?.name}`;
-      if (active && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !exactMatch))) {
+      if (active && e.key === "Enter" && !e.shiftKey && !exactMatch) {
         e.preventDefault();
         pickSlash(active);
         return;
@@ -901,13 +1017,13 @@ export const Composer = memo(function Composer({
       <div className={cn("mx-auto w-full max-w-3xl", timelineGutter && "sm:pl-10")}>
         <div ref={composerAreaRef} className="relative">
           {slashOpen && agent && (
-            <div className="absolute inset-x-0 bottom-full z-20 mb-2">
+            <div data-slash-menu className="absolute inset-x-0 bottom-full z-20 mb-2">
               <SlashMenu
                 commands={slashFiltered}
                 query={slashQuery ?? ""}
-                activeIndex={slashIndex}
+                activeIndex={safeSlashIndex}
                 loading={slashEntry?.loading ?? true}
-                providerLabel={AGENTS[agent].label}
+                providerLabel={agentMeta(agent).label}
                 parentCommand={slashParentName}
                 onPick={pickSlash}
                 onHover={setSlashIndex}
@@ -918,7 +1034,7 @@ export const Composer = memo(function Composer({
             <div className="absolute inset-x-0 bottom-full z-20 mb-2">
               <MentionMenu
                 options={mentionOptions}
-                activeIndex={mentionIndex}
+                activeIndex={safeMentionIndex}
                 onPick={pickMention}
                 onHover={setMentionIndex}
               />
@@ -992,15 +1108,19 @@ export const Composer = memo(function Composer({
               value={value}
               onChange={onChange}
               onKeyDown={onKeyDown}
+              onBlur={() => {
+                if (slashOpen) setSlashDismissedAt(value);
+                if (mentionOpen) setMentionDismissedAt(value);
+              }}
               onSelect={isGroup ? (e) => setCaret(e.currentTarget.selectionStart) : undefined}
               onPaste={onPaste}
               aria-expanded={slashOpen || mentionOpen}
-              aria-controls={slashOpen ? "slash-menu-listbox" : mentionOpen ? "mention-menu-listbox" : undefined}
+              aria-controls={slashHasListbox ? "slash-menu-listbox" : mentionOpen ? "mention-menu-listbox" : undefined}
               aria-activedescendant={
                 slashOpen && slashFiltered.length > 0
-                  ? `slash-option-${slashIndex}`
+                  ? `slash-option-${safeSlashIndex}`
                   : mentionOpen
-                    ? `mention-option-${mentionIndex}`
+                    ? `mention-option-${safeMentionIndex}`
                     : undefined
               }
               aria-label={t("chat.messageAria")}

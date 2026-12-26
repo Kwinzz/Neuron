@@ -41,6 +41,7 @@ export const MemoryRow = memo(function MemoryRow({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const editRef = useRef<HTMLTextAreaElement | null>(null);
+  const editTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!editing) return;
@@ -62,6 +63,7 @@ export const MemoryRow = memo(function MemoryRow({
     setEditing(false);
     setDraft(memory.content);
     setDraftCategory(memory.category);
+    requestAnimationFrame(() => editTriggerRef.current?.focus({ preventScroll: true }));
   };
 
   const trimmedDraft = draft.trim();
@@ -75,6 +77,7 @@ export const MemoryRow = memo(function MemoryRow({
     try {
       await useMemory.getState().update(memory.id, draftCategory, trimmedDraft);
       setEditing(false);
+      requestAnimationFrame(() => editTriggerRef.current?.focus({ preventScroll: true }));
     } catch (err: unknown) {
       toast({
         tone: "danger",
@@ -193,10 +196,11 @@ export const MemoryRow = memo(function MemoryRow({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-start gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+            <div className="flex shrink-0 items-start gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
+                    ref={editTriggerRef}
                     type="button"
                     variant="ghost"
                     size="icon-xs"

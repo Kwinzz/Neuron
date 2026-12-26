@@ -27,6 +27,7 @@ export function MarkdownLink({ href, children }: { href?: string; children?: Rea
   return (
     <a
       href={target.kind === "web" ? target.url : "#"}
+      rel={target.kind === "web" ? "noopener noreferrer" : undefined}
       title={target.kind === "web" ? target.url : t("common.openFileFolder", { path: target.path })}
       onClick={open}
       // Middle click would open a browser window inside Neuron.

@@ -3,7 +3,8 @@ import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
 import { VendorLogo } from "@/components/ui/AgentLogo";
 import { t } from "@/i18n";
-import { STATUS } from "@/lib/status";
+import { type ThreadStatus } from "@/bindings/ThreadStatus";
+import { statusMeta } from "@/lib/status";
 import { EMPTY_GRAPH_NODES, useAgentGraph } from "@/stores/agentGraph";
 import { useLive } from "@/stores/live";
 import { type GraphNodeStatus, ROOT_NODE_ID } from "./agentGraphLayout";
@@ -11,9 +12,9 @@ import { GRAPH_STATUS_META, rootVisualMeta, subagentVisualMeta } from "./agentGr
 import { AgentGraphSvg } from "./AgentGraphSvg";
 import { AgentNodeDetails } from "./AgentNodeDetails";
 
-function threadToGraphStatus(status: keyof typeof STATUS | undefined): GraphNodeStatus {
+function threadToGraphStatus(status: ThreadStatus | undefined): GraphNodeStatus {
   if (!status) return "idle";
-  if (STATUS[status].active) return "running";
+  if (statusMeta(status).active) return "running";
   if (status === "error" || status === "cancelled") return "failed";
   if (status === "done") return "completed";
   return "idle";

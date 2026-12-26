@@ -23,7 +23,7 @@ export function SettingRow({
     <div className={cn("flex min-w-0 items-start justify-between gap-4", className)}>
       <div
         className={cn(
-          "flex min-w-0 flex-col gap-0.5 transition-opacity duration-150",
+          "flex min-w-0 flex-1 flex-col gap-0.5 transition-opacity duration-150",
           disabled && "opacity-50",
         )}
       >

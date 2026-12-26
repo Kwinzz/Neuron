@@ -15,7 +15,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { findModel, useDeviceModelsLoading, useDeviceProviders, useModels } from "@/stores/models";
 import { t } from "@/i18n";
 
@@ -36,6 +36,8 @@ interface ModelPickerProps {
   agents?: readonly AgentKind[];
   /** Classes of the scrolling list (small windows need a shorter one). */
   listClassName?: string;
+  /** Called instead of giving focus back to the trigger when the popover closes. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Searchable model picker, all providers, grouped with their logos. */
@@ -50,6 +52,7 @@ export const ModelPicker = memo(function ModelPicker({
   onOpenChange,
   agents,
   listClassName,
+  onCloseAutoFocus,
 }: ModelPickerProps) {
   const [openState, setOpenState] = useState(false);
   const open = openProp ?? openState;
@@ -62,7 +65,7 @@ export const ModelPicker = memo(function ModelPicker({
   const loading = useDeviceModelsLoading(device);
 
   const current = findModel(providers, agent, model);
-  const label = current?.label ?? model ?? t("chat.agentDefault", { agent: AGENTS[agent].label });
+  const label = current?.label ?? model ?? t("chat.agentDefault", { agent: agentMeta(agent).label });
 
   const pick = (a: AgentKind, m: ModelInfo | null) => {
     onChange(a, m);
@@ -85,7 +88,7 @@ export const ModelPicker = memo(function ModelPicker({
           <ChevronDown className="size-3.5 shrink-0 opacity-60 in-[[data-fit~='5']]:hidden" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-0">
+      <PopoverContent align="start" className="w-80 p-0" onCloseAutoFocus={onCloseAutoFocus}>
         <Command loop>
           <CommandInput placeholder={t("chat.searchModel")} />
           <CommandList className={cn("max-h-80", listClassName)}>

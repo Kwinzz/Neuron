@@ -161,6 +161,8 @@ const shell = {
   statusReadingFile: "Lecture de {file}",
   statusEditingFile: "Édition de {file}",
   statusRunningDetail: "Exécution : {detail}",
+  statusQuestion: "Attend ta réponse",
+  termQuestion: "Question posée",
   statusApprovalDetail: "Approbation : {detail}",
   statusErrorDetail: "Erreur : {detail}",
   // lib/shortcuts

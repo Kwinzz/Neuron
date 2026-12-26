@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { t } from "@/i18n";
 import { stripSummaryLine } from "@/lib/turnSummary";
 import type { TermLine } from "@/stores/activity";
+import { baseToolName, toolLabel } from "@/views/chat/toolMeta";
 
 interface TermLineViewProps {
   line: TermLine;
@@ -35,6 +36,7 @@ export const TermLineView = memo(function TermLineView({ line, showResult }: Ter
     const isRunning = line.state === "running";
     const isError = line.state === "error";
     const rest = stripToolPrefix(line.tool, line.text);
+    const label = line.tool ? toolLabel(line.tool) : null;
 
     return (
       <div className="min-w-0 animate-in fade-in-0 duration-150">
@@ -53,10 +55,10 @@ export const TermLineView = memo(function TermLineView({ line, showResult }: Ter
             </span>
           )}
           <span className={cn("min-w-0 flex-1 truncate", isRunning ? "text-foreground" : "text-muted-foreground")}>
-            {line.tool && (
-              <span className={isRunning ? "text-foreground/70" : "text-muted-foreground"}>{line.tool}</span>
+            {label && (
+              <span className={isRunning ? "text-foreground/70" : "text-muted-foreground"}>{label}</span>
             )}
-            {line.tool && rest ? " " : null}
+            {label && rest ? " " : null}
             {rest}
           </span>
         </div>
@@ -95,12 +97,17 @@ export const TermLineView = memo(function TermLineView({ line, showResult }: Ter
   }
 
   if (line.kind === "permission") {
+    const toolBase = line.tool ? baseToolName(line.tool) : "";
+    const isQuestion =
+      toolBase === "AskUserQuestion" || toolBase === "ask_question" || line.text.startsWith("AskUserQuestion");
     return (
       <div className="flex min-w-0 items-start gap-1.5 animate-in fade-in-0 duration-150" title={tooltip}>
         <span className="w-3 shrink-0 text-center text-warn" aria-hidden>
           ?
         </span>
-        <span className="min-w-0 flex-1 truncate text-warn">{t("shell.termPermission", { text: line.text })}</span>
+        <span className="min-w-0 flex-1 truncate text-warn">
+          {isQuestion ? t("shell.termQuestion") : t("shell.termPermission", { text: line.text })}
+        </span>
       </div>
     );
   }

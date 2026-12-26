@@ -33,9 +33,10 @@ export function useStopOnEscape(threadId: string, active: boolean): boolean {
   useHotkey(
     "escape",
     (e) => {
-      if (e.repeat || e.isComposing) return;
+      if (e.repeat || e.isComposing || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target?.tagName === "INPUT") return;
+      if (target?.closest("[data-permission-card], [data-question-card], [data-plan-approval]")) return;
       if (
         target instanceof HTMLTextAreaElement &&
         target.hasAttribute("data-composer") &&
@@ -43,7 +44,11 @@ export function useStopOnEscape(threadId: string, active: boolean): boolean {
       ) {
         return;
       }
-      if (document.querySelector(`${DISMISSIBLE_OVERLAY_SELECTOR}, #slash-menu-listbox, #mention-menu-listbox`)) {
+      if (
+        document.querySelector(
+          `${DISMISSIBLE_OVERLAY_SELECTOR}, [data-slash-menu], #slash-menu-listbox, #mention-menu-listbox`,
+        )
+      ) {
         return;
       }
       const now = performance.now();

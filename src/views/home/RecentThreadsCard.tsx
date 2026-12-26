@@ -15,7 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { t } from "@/i18n";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 import { useDashboard } from "@/stores/dashboard";
 import { RecentThreadRow } from "./RecentThreadRow";
 
@@ -29,7 +29,7 @@ export function RecentThreadsCard({ className }: RecentThreadsCardProps) {
   const isLoading = loading && !recentThreads;
 
   const recent = useMemo(
-    () => (recentThreads ?? []).filter((th) => !STATUS[th.status].active).slice(0, 8),
+    () => (recentThreads ?? []).filter((th) => !statusMeta(th.status).active).slice(0, 8),
     [recentThreads],
   );
 
@@ -45,7 +45,7 @@ export function RecentThreadsCard({ className }: RecentThreadsCardProps) {
         <CardTitle>{t("home.recentTitle")}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
-      <CardContent>
+      <CardContent className="@container/recent-threads min-w-0">
         {isLoading ? (
           <div className="flex flex-col gap-2">
             {[0, 1, 2, 3].map((i) => (
@@ -58,15 +58,15 @@ export function RecentThreadsCard({ className }: RecentThreadsCardProps) {
             <p className="text-xs">{t("home.recentEmptyBody")}</p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-lg border animate-in fade-in-0 duration-300">
+          <div className="overflow-x-auto rounded-lg border animate-in fade-in-0 duration-300">
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>{t("home.colChat")}</TableHead>
                   <TableHead>{t("home.colAgent")}</TableHead>
                   <TableHead>{t("home.colStatus")}</TableHead>
-                  <TableHead className="text-right">{t("home.colTokens")}</TableHead>
-                  <TableHead className="text-right">{t("home.colUpdated")}</TableHead>
+                  <TableHead className="hidden text-right @xl/recent-threads:table-cell">{t("home.colTokens")}</TableHead>
+                  <TableHead className="hidden text-right @2xl/recent-threads:table-cell">{t("home.colUpdated")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

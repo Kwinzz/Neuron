@@ -2,7 +2,7 @@ import type { AgentKind } from "@/bindings/AgentKind";
 import type { SubagentNode } from "@/bindings/SubagentNode";
 import type { Vendor } from "@/components/ui/AgentLogo";
 import { type MessageKey, t } from "@/i18n";
-import { AGENT_ORDER, AGENTS } from "@/lib/agents";
+import { AGENT_ORDER, agentMeta } from "@/lib/agents";
 import type { GraphNodeStatus } from "./agentGraphLayout";
 
 interface CliDisplay {
@@ -45,11 +45,11 @@ export interface NodeVisualMeta {
 }
 
 export function rootVisualMeta(chatAgent: AgentKind): NodeVisualMeta {
-  const meta = AGENTS[chatAgent];
+  const meta = agentMeta(chatAgent);
   return {
     label: t("chat.agentsMainRole"),
     providerLabel: meta.label,
-    vendor: AGENT_TO_VENDOR[chatAgent],
+    vendor: AGENT_TO_VENDOR[chatAgent] ?? "other",
     kind: chatAgent,
     color: meta.color,
   };
@@ -63,15 +63,15 @@ export function subagentVisualMeta(node: SubagentNode, chatAgent: AgentKind): No
       providerLabel: known.label,
       vendor: known.vendor,
       kind: known.kind,
-      color: AGENTS[known.kind].color,
+      color: agentMeta(known.kind).color,
     };
   }
   if (node.source === "task") {
-    const meta = AGENTS[chatAgent];
+    const meta = agentMeta(chatAgent);
     return {
       label: node.role || node.subagentType || t("shell.subagentFallback"),
       providerLabel: meta.label,
-      vendor: AGENT_TO_VENDOR[chatAgent],
+      vendor: AGENT_TO_VENDOR[chatAgent] ?? "other",
       kind: chatAgent,
       color: meta.color,
     };
@@ -79,10 +79,10 @@ export function subagentVisualMeta(node: SubagentNode, chatAgent: AgentKind): No
   const kind: AgentKind = "generic";
   return {
     label: node.role || node.agent || t("shell.subagentUnknown"),
-    providerLabel: node.agent ?? AGENTS.generic.label,
+    providerLabel: node.agent ?? agentMeta("generic").label,
     vendor: "other",
     kind,
-    color: AGENTS[kind].color,
+    color: agentMeta(kind).color,
   };
 }
 

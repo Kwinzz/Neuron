@@ -33,6 +33,8 @@ interface ChatSettingsBarProps {
   disabled?: boolean;
   /** Group chat: each participant has its own model, only the permissions are shared. */
   permissionsOnly?: boolean;
+  /** True when the chat (or any participant in a group chat) uses Antigravity. */
+  hasAntigravity?: boolean;
 }
 
 const TRIGGER =
@@ -48,7 +50,9 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
   lockAgent,
   disabled,
   permissionsOnly = false,
+  hasAntigravity,
 }: ChatSettingsBarProps) {
+  const includesAntigravity = hasAntigravity ?? value.agent === "antigravity";
   const providers = useDeviceProviders(device);
   const note = providers.find((p) => p.agent === value.agent)?.note;
 
@@ -180,7 +184,20 @@ export const ChatSettingsBar = memo(function ChatSettingsBar({
                   <DropdownMenuRadioItem key={p.id} value={p.id} className="items-start py-1.5">
                     <div className="flex flex-col">
                       <span className={p.id === "bypassPermissions" ? "text-warn" : undefined}>{p.label}</span>
-                      <span className="text-xs text-muted-foreground">{p.hint}</span>
+                      {p.id === "manual" && includesAntigravity ? (
+                        permissionsOnly ? (
+                          <>
+                            <span className="text-xs text-muted-foreground">{p.hint}</span>
+                            <span className="mt-0.5 text-xs text-muted-foreground">
+                              {t("chat.antigravityManualHint")}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">{t("chat.antigravityManualHint")}</span>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{p.hint}</span>
+                      )}
                     </div>
                   </DropdownMenuRadioItem>
                 ))}

@@ -20,6 +20,11 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
   const planAutoApprove = useLive((s) => s.threads[threadId]?.planAutoApprove ?? false);
   const known = useLive((s) => threadId in s.threads);
   const isGroup = useLive((s) => (s.threads[threadId]?.group ?? null) !== null);
+  const hasAntigravity = useLive((s) => {
+    const th = s.threads[threadId];
+    if (!th) return false;
+    return th.group ? th.group.members.some((m) => m.agent === "antigravity") : th.agent === "antigravity";
+  });
   const device = deviceOfThread(threadId);
   const reqSeqRef = useRef(0);
 
@@ -61,6 +66,7 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
       device={device}
       lockAgent
       permissionsOnly={isGroup}
+      hasAntigravity={hasAntigravity}
       disabled={!known}
     />
   );

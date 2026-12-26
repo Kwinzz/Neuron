@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { useNow } from "@/hooks/useNow";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatCountdown, formatPercent, formatRelative } from "@/lib/format";
 import { quotaLabel, quotaTone, type Subscription } from "./chatQuotas";
 
@@ -10,9 +10,9 @@ export function SubscriptionQuota({ quota }: { quota: Subscription }) {
   const now = useNow(60_000);
   const { agent, windows, reportedAt } = quota;
   return (
-    <section className="flex flex-col gap-2.5 text-sm" aria-label={t("chat.usageSubscription", { agent: AGENTS[agent].label })}>
+    <section className="flex flex-col gap-2.5 text-sm" aria-label={t("chat.usageSubscription", { agent: agentMeta(agent).label })}>
       <p className="text-xs font-medium text-muted-foreground">
-        {t("chat.usageSubscription", { agent: AGENTS[agent].label })}
+        {t("chat.usageSubscription", { agent: agentMeta(agent).label })}
         {windows[0]?.group ? ` · ${windows[0].group}` : ""}
       </p>
       {windows.length === 0 && <p className="text-xs text-muted-foreground">{t("chat.quotaUnknown")}</p>}

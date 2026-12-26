@@ -404,9 +404,9 @@ export function ContextEditor({
       {/* Open: half of the height at most, scrolls inside. */}
       <Collapsible className="flex max-h-1/2 shrink-0 flex-col overflow-hidden rounded-xl border bg-card">
         <CollapsibleTrigger asChild>
-          <Button
-            variant="ghost"
-            className="group flex h-auto w-full shrink-0 items-center justify-between gap-3 rounded-xl px-4 py-3 [@media(max-height:800px)]:py-2 text-left data-[state=open]:rounded-b-none"
+          <button
+            type="button"
+            className="group flex w-full min-w-0 shrink-0 cursor-pointer items-center justify-between gap-3 px-4 py-3 [@media(max-height:800px)]:py-2 text-left outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
           >
             <span className="flex min-w-0 items-center gap-2.5">
               <Layers className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -426,14 +426,14 @@ export function ContextEditor({
                 </span>
               )}
               <ChevronDown
-                className="size-4 transition-transform duration-150 group-data-[state=open]:rotate-180"
+                className="size-4 shrink-0 origin-center rotate-0 transition-transform duration-150 ease-snappy group-data-[state=open]:rotate-180"
                 aria-hidden
               />
             </span>
-          </Button>
+          </button>
         </CollapsibleTrigger>
 
-        <CollapsibleContent className="min-h-0 overflow-y-auto border-t p-4 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-150">
+        <CollapsibleContent className="min-h-0 overflow-y-auto [overflow-anchor:none] border-t p-4">
           {previewLoading && !preview ? (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-5 w-48" />

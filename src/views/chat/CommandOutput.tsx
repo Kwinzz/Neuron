@@ -47,7 +47,16 @@ export const CommandOutput = memo(function CommandOutput({ item }: { item: Comma
   const markdown = useMemo(() => side || looksLikeMarkdown(item.output), [side, item.output]);
   const blocks = useMemo(() => (markdown ? [] : splitOutput(item.output)), [markdown, item.output]);
 
-  if (!item.output.trim()) return null;
+  // Done without a word (/compact, /clear): say so, else nothing shows that it worked.
+  if (!item.output.trim()) {
+    return (
+      <div className="flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground">
+        <SquareTerminal className="size-3.5 shrink-0" />
+        <span className="font-mono text-foreground">/{item.name}</span>
+        <span>· {t("chat.commandDone")}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="overflow-hidden rounded-xl border bg-card">

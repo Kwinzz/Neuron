@@ -9,7 +9,7 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { formatTokens } from "@/lib/format";
-import { STATUS, TONE_TEXT } from "@/lib/status";
+import { statusMeta, TONE_TEXT } from "@/lib/status";
 import { useLive } from "@/stores/live";
 import { useUi } from "@/stores/ui";
 import { RelativeTime } from "./RelativeTime";
@@ -21,7 +21,7 @@ interface RecentThreadRowProps {
 export const RecentThreadRow = memo(function RecentThreadRow({ thread }: RecentThreadRowProps) {
   const live = useLive((s) => s.threads[thread.id]);
   const th = live ?? thread;
-  const meta = STATUS[th.status];
+  const meta = statusMeta(th.status);
   const device = deviceOfThread(th.id);
 
   const openThread = () => {
@@ -45,12 +45,12 @@ export const RecentThreadRow = memo(function RecentThreadRow({ thread }: RecentT
       onKeyDown={handleKeyDown}
       className="cursor-pointer duration-150 outline-none focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
     >
-      <TableCell>
-        <div className="flex max-w-[280px] items-center gap-1.5">
-          <span className="min-w-0 truncate font-medium">{title}</span>
+      <TableCell className="w-full min-w-36 max-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-medium" title={title}>{title}</span>
           <DeviceBadge device={device} compact />
         </div>
-        <div className="max-w-[280px] truncate text-xs text-muted-foreground">
+        <div className="truncate text-xs text-muted-foreground">
           {th.projectName ?? th.workspace?.projectName ?? t("home.noProject")}
         </div>
       </TableCell>
@@ -63,10 +63,10 @@ export const RecentThreadRow = memo(function RecentThreadRow({ thread }: RecentT
           <span className={TONE_TEXT[meta.tone]}>{meta.label}</span>
         </Badge>
       </TableCell>
-      <TableCell className="text-right font-mono tabular-nums">
+      <TableCell className="hidden text-right font-mono tabular-nums @xl/recent-threads:table-cell">
         {formatTokens(th.tokens)}
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="hidden text-right @2xl/recent-threads:table-cell">
         <RelativeTime ts={th.updatedAt} />
       </TableCell>
     </TableRow>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import type { ChatItem } from "@/bindings/ChatItem";
 import type { GroupMember } from "@/bindings/GroupMember";
@@ -27,6 +27,13 @@ import "../chat.css";
 
 const EMPTY_ITEMS: ChatItem[] = [];
 const EMPTY_MEMBERS: GroupMember[] = [];
+/** Hold a finished live card briefly if its `group_post` hasn't landed yet, so the slot swaps without collapsing. */
+const HANDOFF_MS = 300;
+
+interface SettlingEntry {
+  member: GroupMember;
+  seenItemId: string | null;
+}
 
 /** `agent handle` lines, as compared between renders (a new array would parse every message again). */
 function mentionTargets(names: string): MentionTarget[] {
@@ -47,7 +54,8 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
   const planMode = useLive((s) => s.threads[threadId]?.permissionMode === "plan");
   const active = statusMeta(status).active;
   const members = group?.members ?? EMPTY_MEMBERS;
-  const working = members.filter((m) => statusMeta(m.status).active);
+  const leadThreadId = members[0]?.threadId ?? null;
+  const working = useMemo(() => members.filter((m) => statusMeta(m.status).active), [members]);
 
   const scrollRoot = useScrollRoot();
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
@@ -60,57 +68,203 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
 
   const loaded = thread?.loaded ?? false;
   const items = thread?.items ?? EMPTY_ITEMS;
+
+  // Latest published post/notice per participant so we can detect the exact render a live turn lands in the timeline.
+  const latestItemByMember = useMemo(() => {
+    const map = new Map<string, { id: string; text: string | null }>();
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]!;
+      if (it.kind === "group_post") {
+        if (!map.has(it.author.threadId)) map.set(it.author.threadId, { id: it.id, text: it.text.trim() });
+      } else if (it.kind === "group_notice" && it.author) {
+        if (!map.has(it.author.threadId)) map.set(it.author.threadId, { id: it.id, text: null });
+      }
+    }
+    return map;
+  }, [items]);
+
+  // Smooth live -> published handoff: if a member leaves `active` a tick before its `group_post` arrives, keep its
+  // card in place (faded) until the post arrives (or HANDOFF_MS elapses on a `pass`), preventing a collapse/jump.
+  const [settling, setSettling] = useState<Record<string, SettlingEntry>>({});
+  const prevActiveRef = useRef<Map<string, { member: GroupMember; seenItemId: string | null }>>(new Map());
+  const timersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    prevActiveRef.current.clear();
+    for (const timer of timersRef.current.values()) window.clearTimeout(timer);
+    timersRef.current.clear();
+    setSettling({});
+  }, [threadId]);
+
+  useEffect(() => {
+    const currentActive = new Map<string, GroupMember>();
+    for (const m of working) currentActive.set(m.threadId, m);
+
+    const toAdd: Array<[string, SettlingEntry]> = [];
+    const toRemove: string[] = [];
+
+    for (const [id, prev] of prevActiveRef.current) {
+      if (currentActive.has(id)) continue;
+      const latestId = latestItemByMember.get(id)?.id ?? null;
+      if (latestId === prev.seenItemId) {
+        toAdd.push([id, { member: prev.member, seenItemId: prev.seenItemId }]);
+      }
+    }
+
+    for (const id of currentActive.keys()) {
+      toRemove.push(id);
+    }
+
+    if (toAdd.length > 0 || toRemove.length > 0) {
+      setSettling((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of toRemove) {
+          if (id in next) {
+            delete next[id];
+            changed = true;
+            const timer = timersRef.current.get(id);
+            if (timer !== undefined) {
+              window.clearTimeout(timer);
+              timersRef.current.delete(id);
+            }
+          }
+        }
+        for (const [id, entry] of toAdd) {
+          next[id] = entry;
+          changed = true;
+          const oldTimer = timersRef.current.get(id);
+          if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+          timersRef.current.set(
+            id,
+            window.setTimeout(() => {
+              timersRef.current.delete(id);
+              setSettling((curr) => {
+                if (!(id in curr)) return curr;
+                const copy = { ...curr };
+                delete copy[id];
+                return copy;
+              });
+            }, HANDOFF_MS),
+          );
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    const nextPrev = new Map<string, { member: GroupMember; seenItemId: string | null }>();
+    for (const m of working) {
+      const existing = prevActiveRef.current.get(m.threadId);
+      nextPrev.set(m.threadId, {
+        member: m,
+        seenItemId: existing ? existing.seenItemId : (latestItemByMember.get(m.threadId)?.id ?? null),
+      });
+    }
+    prevActiveRef.current = nextPrev;
+  }, [working, latestItemByMember]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of timersRef.current.values()) window.clearTimeout(timer);
+      timersRef.current.clear();
+    };
+  }, []);
+
+  // Derive visible live cards synchronously: if a settling member's post already arrived in `items` on this render,
+  // drop its settling card immediately so the swap happens in the exact same frame.
+  const visibleSettling = useMemo(
+    () =>
+      Object.entries(settling)
+        .filter(
+          ([id, entry]) =>
+            !working.some((m) => m.threadId === id) && (latestItemByMember.get(id)?.id ?? null) === entry.seenItemId,
+        )
+        .map(([, entry]) => entry.member),
+    [settling, working, latestItemByMember],
+  );
+
   // Names used so far included: a participant is renamed when its model changes.
-  const names = [
-    ...new Set([
-      ...members.map((m) => `${m.agent} ${m.handle}`),
-      ...items.flatMap((i) => (i.kind === "group_post" ? [`${i.author.agent} ${i.author.handle}`] : [])),
-    ]),
-  ].join("\n");
+  const names = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...members.map((m) => `${m.agent} ${m.handle}`),
+          ...items.flatMap((i) => (i.kind === "group_post" ? [`${i.author.agent} ${i.author.handle}`] : [])),
+        ]),
+      ].join("\n"),
+    [members, items],
+  );
   const targets = useMemo(() => mentionTargets(names), [names]);
+
+  // Avoid popping up "Run the plan" when the user merely toggles Plan mode on a finished non-plan turn.
+  const lastItem = items.at(-1);
+  const lastPostId = lastItem?.kind === "group_post" ? lastItem.id : null;
+  const [suppressedPlanPostId, setSuppressedPlanPostId] = useState<string | null>(null);
+  const prevPlanModeRef = useRef(planMode);
+  useEffect(() => {
+    if (!prevPlanModeRef.current && planMode && status === "done" && lastPostId !== null) {
+      setSuppressedPlanPostId(lastPostId);
+    } else if (!planMode) {
+      setSuppressedPlanPostId(null);
+    }
+    prevPlanModeRef.current = planMode;
+  }, [planMode, status, lastPostId]);
+  useEffect(() => {
+    setSuppressedPlanPostId(null);
+    prevPlanModeRef.current = planMode;
+  }, [threadId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (loaded) scrollToBottom(false);
   }, [threadId, loaded, scrollToBottom]);
   const toBottom = useCallback(() => scrollToBottom(true), [scrollToBottom]);
   const bar = useMemo(() => <GroupMembersBar threadId={threadId} />, [threadId]);
   const isLocal = !IS_PHONE_APP && deviceOfThread(threadId) === null;
+  const liveCardsCount = working.length + visibleSettling.length;
 
   return (
     <div className="flex min-h-full min-w-0 flex-col gap-4 px-4 md:px-6">
       <ThreadHeader threadId={threadId} onBack={onBack} />
-      <div
-        ref={setContentEl}
-        className={cn(
-          "relative mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5",
-          loaded && items.length > 0 ? "mb-auto" : "flex-1",
-        )}
-      >
-        {!loaded && thread?.error ? (
-          <HistoryError threadId={threadId} error={thread.error} />
-        ) : !loaded ? (
-          <TimelineSkeleton />
-        ) : items.length === 0 ? (
-          <div className="my-auto flex flex-col items-center justify-center py-12 text-center">
-            <ChatLogo agent={agent} group={group} size={32} className="gap-2" />
-            <h2 className="mt-3 text-base font-semibold text-foreground">{t("chat.emptyTitle")}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{t("chat.groupEmptyHint")}</p>
-          </div>
-        ) : (
-          <MentionContext value={targets}>
+      <MentionContext value={targets}>
+        <div
+          ref={setContentEl}
+          className={cn(
+            "relative mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5",
+            loaded && (items.length > 0 || liveCardsCount > 0) ? "mb-auto" : "flex-1",
+          )}
+        >
+          {!loaded && thread?.error ? (
+            <HistoryError threadId={threadId} error={thread.error} />
+          ) : !loaded ? (
+            <TimelineSkeleton />
+          ) : items.length === 0 && liveCardsCount === 0 ? (
+            <div className="my-auto flex flex-col items-center justify-center py-12 text-center">
+              <ChatLogo agent={agent} group={group} size={32} className="gap-2" />
+              <h2 className="mt-3 text-base font-semibold text-foreground">{t("chat.emptyTitle")}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{t("chat.groupEmptyHint")}</p>
+            </div>
+          ) : (
             <Timeline items={items} threadId={threadId} agent={agent} active={active} />
-          </MentionContext>
-        )}
-        {loaded && working.length > 0 && (
-          <div className="flex min-w-0 flex-col gap-2">
-            {working.map((m) => (
-              <MemberLiveCard key={m.threadId} member={m} />
-            ))}
-          </div>
-        )}
-        {loaded && planMode && status === "done" && items.at(-1)?.kind === "group_post" && (
-          <PlanFollowUp threadId={threadId} />
-        )}
-      </div>
+          )}
+          {loaded && liveCardsCount > 0 && (
+            <div className="flex min-w-0 flex-col gap-4">
+              {working.map((m) => (
+                <MemberLiveCard
+                  key={m.threadId}
+                  member={m}
+                  isLead={m.threadId === leadThreadId}
+                  lastPublishedText={latestItemByMember.get(m.threadId)?.text ?? null}
+                />
+              ))}
+              {visibleSettling.map((m) => (
+                <MemberLiveCard key={m.threadId} member={m} isLead={m.threadId === leadThreadId} settling />
+              ))}
+            </div>
+          )}
+          {loaded && planMode && status === "done" && lastPostId !== null && lastPostId !== suppressedPlanPostId && (
+            <PlanFollowUp threadId={threadId} />
+          )}
+        </div>
+      </MentionContext>
 
       {isLocal && [...new Set(members.map((m) => m.agent))].map((a) => <AgentAccessNotice key={a} agent={a} />)}
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Blocks,
@@ -45,7 +45,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { extensionsCacheKey, useExtensions } from "@/stores/extensions";
 import { toast } from "@/stores/toast";
@@ -109,6 +109,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
   }, [initialTab, showStore]);
   const activeTab: ExtensionsTab = tab === "store" && !showStore ? "plugins" : tab;
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [builtinOpen, setBuiltinOpen] = useState(false);
   const [builtinPluginsOpen, setBuiltinPluginsOpen] = useState(false);
   const [locationsOpen, setLocationsOpen] = useState(false);
@@ -510,7 +511,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                     key={agent}
                     active={agentFilter === agent}
                     onClick={() => setAgentFilter(agent)}
-                    label={AGENTS[agent].short}
+                    label={agentMeta(agent).short}
                     agent={agent}
                     count={snapshot ? agentCounts[agent] : undefined}
                   />
@@ -523,16 +524,27 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                   aria-hidden
                 />
                 <Input
+                  ref={searchInputRef}
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && search) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSearch("");
+                    }
+                  }}
                   placeholder={t("extensions.searchPlaceholder")}
                   className="h-8 pl-8 pr-7 text-xs"
                 />
                 {search && (
                   <button
                     type="button"
-                    onClick={() => setSearch("")}
+                    onClick={() => {
+                      setSearch("");
+                      searchInputRef.current?.focus();
+                    }}
                     aria-label={t("common.close")}
                     className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm text-muted-foreground hover:text-foreground"
                   >
@@ -860,7 +872,16 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
           if (!open && !uninstalling) setUninstallTarget(null);
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent
+          className="sm:max-w-md"
+          showCloseButton={!uninstalling}
+          onEscapeKeyDown={(e) => {
+            if (uninstalling) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (uninstalling) e.preventDefault();
+          }}
+        >
           {uninstallTarget && (
             <>
               <DialogHeader>
@@ -868,7 +889,7 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
                   {t("extensions.uninstallPluginTitle", { name: uninstallTarget.displayName ?? uninstallTarget.name })}
                 </DialogTitle>
                 <DialogDescription>
-                  {t("extensions.uninstallPluginDescription", { agent: AGENTS[uninstallTarget.agent].label })}
+                  {t("extensions.uninstallPluginDescription", { agent: agentMeta(uninstallTarget.agent).label })}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -899,14 +920,23 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
           if (!open && !removingMcp) setRemoveMcpTarget(null);
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent
+          className="sm:max-w-md"
+          showCloseButton={!removingMcp}
+          onEscapeKeyDown={(e) => {
+            if (removingMcp) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (removingMcp) e.preventDefault();
+          }}
+        >
           {removeMcpTarget && (
             <>
               <DialogHeader>
                 <DialogTitle>{t("extensions.removeMcpTitle", { name: removeMcpTarget.name })}</DialogTitle>
                 <DialogDescription>
                   {t("extensions.removeMcpDescription", {
-                    agent: AGENTS[removeMcpTarget.agent].label,
+                    agent: agentMeta(removeMcpTarget.agent).label,
                     scope: scopeLabel(removeMcpTarget.scope),
                   })}
                 </DialogDescription>
@@ -942,7 +972,16 @@ export function ExtensionsBrowser({ mode, projectId = null, device = null, initi
           if (!open && !deletingSkill) setDeleteSkillTarget(null);
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent
+          className="sm:max-w-md"
+          showCloseButton={!deletingSkill}
+          onEscapeKeyDown={(e) => {
+            if (deletingSkill) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (deletingSkill) e.preventDefault();
+          }}
+        >
           {deleteSkillTarget && (
             <>
               <DialogHeader>

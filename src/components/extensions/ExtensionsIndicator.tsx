@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Blocks, BookOpen, ExternalLink, FolderKanban, Package, Plug } from "lucide-react";
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
@@ -35,6 +35,7 @@ interface ExtensionsIndicatorProps {
 export function ExtensionsIndicator({ threadId, agent, projectId, device, compact }: ExtensionsIndicatorProps) {
   const [open, setOpen] = useState(false);
   const [previewSkill, setPreviewSkill] = useState<SkillEntry | null>(null);
+  const skipCloseFocusRef = useRef(false);
 
   const query = useMemo(() => ({ threadId, agent, device }), [threadId, agent, device]);
   const cacheKey = extensionsCacheKey(query);
@@ -73,18 +74,26 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device, compac
 
   const handleOpenProject = () => {
     if (!projectId) return;
+    skipCloseFocusRef.current = true;
     setOpen(false);
     useUi.getState().openProject(projectId, "extensions");
   };
 
   const handleOpenSettings = () => {
+    skipCloseFocusRef.current = true;
     setOpen(false);
     useUi.getState().openSettings("extensions");
   };
 
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) skipCloseFocusRef.current = false;
+          setOpen(next);
+        }}
+      >
         {compact ? (
           <PopoverTrigger asChild>
             <Button
@@ -131,7 +140,19 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device, compac
           </Tooltip>
         )}
 
-        <PopoverContent align="end" className="w-[380px] max-w-[calc(100vw-2rem)] gap-0 p-0">
+        <PopoverContent
+          align="end"
+          className="w-[380px] max-w-[calc(100vw-2rem)] gap-0 p-0"
+          onCloseAutoFocus={(e) => {
+            if (
+              skipCloseFocusRef.current ||
+              document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')
+            ) {
+              e.preventDefault();
+              skipCloseFocusRef.current = false;
+            }
+          }}
+        >
           <PopoverHeader className="border-b p-3">
             <PopoverTitle>{t("extensions.indicatorTitle")}</PopoverTitle>
             <PopoverDescription className="text-xs">
@@ -218,6 +239,7 @@ export function ExtensionsIndicator({ threadId, agent, projectId, device, compac
                       <button
                         type="button"
                         onClick={() => {
+                          skipCloseFocusRef.current = true;
                           setOpen(false);
                           setPreviewSkill(s);
                         }}

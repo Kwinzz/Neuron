@@ -15,7 +15,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { formatInteger, formatTokens } from "@/lib/format";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { pluginComponentLabels } from "../extensionMeta";
@@ -79,7 +79,7 @@ export function CatalogDetailSheet({ plugin, onOpenChange, onInstall }: CatalogD
                 <AgentLogo agent={plugin.agent} size={18} className="shrink-0" />
                 <SheetTitle className="truncate">{plugin.name}</SheetTitle>
               </div>
-              <SheetDescription>{AGENTS[plugin.agent].label}</SheetDescription>
+              <SheetDescription>{agentMeta(plugin.agent).label}</SheetDescription>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {plugin.version && (
                   <Badge variant="secondary" className="font-mono text-[10px]">

@@ -37,35 +37,39 @@ export const FileEditBlock = memo(function FileEditBlock({
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        "overflow-hidden rounded-xl border bg-card",
+        "min-w-0 overflow-hidden rounded-xl border bg-card",
         fresh && "animate-in fade-in-0 slide-in-from-bottom-2 duration-200",
       )}
     >
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-sm outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          className="flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-sm outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
         >
-          <Icon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={change.path}>
+          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1 truncate font-mono text-xs leading-4" title={change.path}>
             <span className="text-muted-foreground">{dir}</span>
             <span className="text-foreground">{name}</span>
           </span>
-          {meta.label && <span className="shrink-0 text-xs text-muted-foreground">{t(meta.label)}</span>}
-          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums">
+          {meta.label && <span className="shrink-0 text-xs leading-4 text-muted-foreground">{t(meta.label)}</span>}
+          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] leading-4 font-medium tabular-nums">
             <span className="text-ok">+{change.added}</span>
             <span className="text-destructive">−{change.removed}</span>
           </span>
           <ChevronRight
+            aria-hidden
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-snappy",
-              open && "rotate-90",
+              "size-4 shrink-0 origin-center text-muted-foreground transition-transform duration-150 ease-snappy",
+              open ? "rotate-90" : "rotate-0",
             )}
           />
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden border-t data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
-        <UnifiedDiff diff={change.diff} truncated={change.truncated} />
+      <CollapsibleContent className="overflow-hidden [overflow-anchor:none] duration-150 ease-snappy data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+        {/* No `animate-in` here: tw-animate-css adds `filter: blur(0)` + `translate3d`, forcing a full-diff GPU layer rasterization on open. */}
+        <div className="border-t">
+          <UnifiedDiff diff={change.diff} truncated={change.truncated} />
+        </div>
       </CollapsibleContent>
     </Collapsible>
   );

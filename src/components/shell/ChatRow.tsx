@@ -26,7 +26,7 @@ import { StatusDot } from "@/components/ui/StatusDot";
 import { t } from "@/i18n";
 import { renameChat } from "@/lib/chatActions";
 import { deviceOfThread } from "@/lib/deviceRouting";
-import { STATUS } from "@/lib/status";
+import { statusMeta } from "@/lib/status";
 import { useDevices } from "@/stores/devices";
 import { useLive } from "@/stores/live";
 import { useUi } from "@/stores/ui";
@@ -108,7 +108,7 @@ export const ChatRow = memo(function ChatRow({
     : null;
   const label = title || t("common.untitledChat");
   const tooltipLabel = crossDeviceTitle ? `${label} · ${crossDeviceTitle}` : label;
-  const working = STATUS[status].active;
+  const working = statusMeta(status).active;
   const showPin = pinned && !archived;
 
   const open = () => useUi.getState().focusThread(chat.id);
@@ -166,6 +166,12 @@ export const ChatRow = memo(function ChatRow({
   };
 
   const onMenuCloseAutoFocus = (e: Event) => {
+    // A dialog (e.g. DeleteChatDialog) opened from this menu owns focus now.
+    if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) {
+      e.preventDefault();
+      skipCloseFocusRef.current = false;
+      return;
+    }
     if (!skipCloseFocusRef.current) return;
     e.preventDefault();
     skipCloseFocusRef.current = false;

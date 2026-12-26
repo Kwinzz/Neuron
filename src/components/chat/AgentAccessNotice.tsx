@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { CircleSlash, TriangleAlert } from "lucide-react";
 import type { AgentKind } from "@/bindings/AgentKind";
 import { AgentAccessButton } from "@/components/agents/AgentAccessButton";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { accessIssue, MANAGED_AGENTS, useAccess } from "@/stores/access";
 import { t } from "@/i18n";
 
@@ -26,7 +26,7 @@ export function AgentAccessNotice({
   }, [managed]);
 
   if (!managed || issue === null) return null;
-  const label = AGENTS[agent].label;
+  const label = agentMeta(agent).label;
   return (
     <div
       className={cn(

@@ -146,11 +146,16 @@ export function AppShell() {
             reaches over its left edge) stays above them, hover included. */}
         <SidebarInset className="isolate min-w-0 overflow-hidden">
           <SiteHeader />
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div data-surface="workspace" className="@container/workspace flex min-h-0 flex-1 overflow-hidden">
             <ScrollRootContext.Provider value={scrollRoot}>
               {/* The content's frame: drawn above it (glass theme), so the sticky bars don't cover its edges. */}
               <div data-surface="main-wrap" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                <div ref={setScrollRoot} data-surface="main" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+                <div
+                  ref={setScrollRoot}
+                  data-surface="main"
+                  tabIndex={-1}
+                  className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none"
+                >
                   <div
                     key={viewKey}
                     className={cn(

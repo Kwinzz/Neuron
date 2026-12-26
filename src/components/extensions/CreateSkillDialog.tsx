@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { t } from "@/i18n";
-import { AGENTS } from "@/lib/agents";
+import { agentMeta } from "@/lib/agents";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { toast } from "@/stores/toast";
 
@@ -126,8 +126,23 @@ export function CreateSkillDialog({
   const destination = previewDestination(target, scope, name);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-4 sm:max-w-lg">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && submitting) return;
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        className="flex max-h-[88vh] flex-col gap-4 sm:max-w-lg"
+        showCloseButton={!submitting}
+        onEscapeKeyDown={(e) => {
+          if (submitting) e.preventDefault();
+        }}
+        onPointerDownOutside={(e) => {
+          if (submitting) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("extensions.createSkillTitle")}</DialogTitle>
           <DialogDescription>{t("extensions.createSkillDescription")}</DialogDescription>
@@ -186,7 +201,7 @@ export function CreateSkillDialog({
                       <Layers className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     )}
                     <span className="truncate">
-                      {opt.agent ? AGENTS[opt.agent].label : t("extensions.createSkillTargetShared")}
+                      {opt.agent ? agentMeta(opt.agent).label : t("extensions.createSkillTargetShared")}
                     </span>
                   </button>
                 ))}

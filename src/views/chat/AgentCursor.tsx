@@ -43,16 +43,18 @@ function targetY(last: HTMLElement | null): number {
  * frame for the whole turn — a constant cost that made WebKitGTK (Linux) stutter.
  */
 export const AgentCursor = memo(function AgentCursor({ containerRef, agent, visible }: AgentCursorProps) {
+  const layerRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const pos = useRef({ y: 0, placed: false });
 
   useEffect(() => {
     const el = ref.current;
+    const layer = layerRef.current;
     const container = containerRef.current;
-    if (!el || !container || !visible) return;
+    if (!el || !layer || !container || !visible) return;
 
     const state = pos.current;
-    let target = targetY(lastTargetChild(container, el));
+    let target = targetY(lastTargetChild(container, layer));
     if (!state.placed) {
       // First appearance: start on the target, don't fly in from the top.
       state.y = target;
@@ -80,7 +82,7 @@ export const AgentCursor = memo(function AgentCursor({ containerRef, agent, visi
     const resize = new ResizeObserver(() => retarget());
     let observedLast: HTMLElement | null = null;
     const syncObservedLast = () => {
-      const next = lastTargetChild(container, el);
+      const next = lastTargetChild(container, layer);
       if (next === observedLast) return;
       if (observedLast) resize.unobserve(observedLast);
       if (next) resize.observe(next);
@@ -114,25 +116,32 @@ export const AgentCursor = memo(function AgentCursor({ containerRef, agent, visi
   if (IS_LINUX && !visible) return null;
 
   return (
-    <span
-      ref={ref}
+    // Clipped to the conversation: a transform counts in the scrollable height, so once the content got shorter (a diff
+    // folded, a card answered) the logo left at its old place made the page scroll past the prompt box.
+    <div
+      ref={layerRef}
       aria-hidden
-      className={cn(
-        "pointer-events-none absolute left-0 top-0 z-10 transition-[opacity,visibility] duration-300 max-sm:hidden",
-        !IS_LINUX && "will-change-transform",
-        // `invisible` too: once faded out it is really gone (WebKitGTK could leave the last frame on screen).
-        visible ? "visible opacity-100" : "invisible opacity-0",
-      )}
+      className="pointer-events-none absolute -inset-y-2 -left-2 z-10 w-12 overflow-hidden max-sm:hidden"
     >
-      {/* The breathing animation only while shown: a hidden infinite animation still costs a repaint per frame. */}
       <span
+        ref={ref}
         className={cn(
-          "flex size-7 items-center justify-center rounded-lg border bg-card",
-          visible && "chat-working-logo",
+          "absolute left-2 top-2 transition-[opacity,visibility] duration-300",
+          !IS_LINUX && "will-change-transform",
+          // `invisible` too: once faded out it is really gone (WebKitGTK could leave the last frame on screen).
+          visible ? "visible opacity-100" : "invisible opacity-0",
         )}
       >
-        <AgentLogo agent={agent} size={15} />
+        {/* The breathing animation only while shown: a hidden infinite animation still costs a repaint per frame. */}
+        <span
+          className={cn(
+            "flex size-7 items-center justify-center rounded-lg border bg-card",
+            visible && "chat-working-logo",
+          )}
+        >
+          <AgentLogo agent={agent} size={15} />
+        </span>
       </span>
-    </span>
+    </div>
   );
 });

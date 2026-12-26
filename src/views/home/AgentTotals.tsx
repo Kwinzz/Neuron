@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
 import { t } from "@/i18n";
-import { AGENT_ORDER, AGENTS } from "@/lib/agents";
+import { AGENT_ORDER, agentMeta } from "@/lib/agents";
 import { formatPercent } from "@/lib/format";
 import { METRICS, type UsageMetric } from "./usageMetric";
 import type { AgentTotal } from "./useUsageChartData";
@@ -29,7 +29,7 @@ export function AgentTotals({ totals, hidden, metric, onToggle }: AgentTotalsPro
             type="button"
             aria-pressed={!off}
             disabled={last}
-            title={last ? undefined : off ? t("home.showAgent", { agent: AGENTS[agent].label }) : t("home.hideAgent", { agent: AGENTS[agent].label })}
+            title={last ? undefined : off ? t("home.showAgent", { agent: agentMeta(agent).label }) : t("home.hideAgent", { agent: agentMeta(agent).label })}
             onClick={() => onToggle(agent)}
             className={cn(
               "flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-[opacity,background-color] duration-150",
@@ -43,7 +43,7 @@ export function AgentTotals({ totals, hidden, metric, onToggle }: AgentTotalsPro
               aria-hidden
             />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate text-xs text-muted-foreground">{AGENTS[agent].label}</span>
+              <span className="truncate text-xs text-muted-foreground">{agentMeta(agent).label}</span>
               <span className="flex items-baseline gap-1.5">
                 <span className={cn("text-sm font-semibold text-foreground", off && "line-through")}>
                   {spec.format(value)}

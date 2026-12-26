@@ -20,7 +20,7 @@ import { TaskPlanCard } from "./TaskPlanCard";
 import { EMPTY_PLAN } from "./taskPlanUtils";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolBlock } from "./ToolBlock";
-import { baseToolName, isPlanToolName } from "./toolMeta";
+import { baseToolName, isPlanToolName, toolCategory } from "./toolMeta";
 import { MarkdownFileCard } from "./MarkdownFileCard";
 import { baseName, documentText, isDocument, isPlanName } from "./planDocs";
 import {
@@ -38,10 +38,15 @@ import { t } from "@/i18n";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 
-/** Claude edits whose input carries the change (chats from before the diffs were stored). */
-const INPUT_DIFF_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
+/** Edit/Write tools whose input carries an inline diff or file content (Claude & Antigravity parity). */
+function isInlineInputDiffTool(name: string): boolean {
+  const base = baseToolName(name);
+  if (base === "FileChange") return false;
+  const cat = toolCategory(name);
+  return cat === "edit" || cat === "write";
+}
 /** Upward scroll distance from the top of the scroller that automatically prepends earlier items. */
-const PREPEND_TRIGGER_PX = 360;
+const PREPEND_TRIGGER_PX = 1000;
 
 /** File modifications are shown as code blocks in the conversation; other tools as collapsed rows. */
 function ToolItemView({
@@ -81,7 +86,7 @@ function ToolItemView({
       </div>
     );
   }
-  const inputDiff = item.status === "ok" && defaultOpenDiff && INPUT_DIFF_TOOLS.has(baseToolName(item.name));
+  const inputDiff = item.status === "ok" && defaultOpenDiff && isInlineInputDiffTool(item.name);
   return <ToolBlock item={item} defaultOpen={inputDiff} expandSeq={expandSeq} fresh={fresh} />;
 }
 
@@ -96,6 +101,7 @@ const TimelineItem = memo(function TimelineItem({
   defaultOpenDiff,
   planActive,
   isLatestPlan,
+  embedded,
 }: {
   item: ChatItem;
   threadId: string;
@@ -107,12 +113,13 @@ const TimelineItem = memo(function TimelineItem({
   defaultOpenDiff: boolean;
   planActive: boolean;
   isLatestPlan: boolean;
+  embedded: boolean;
 }) {
   switch (item.kind) {
     case "user":
       return <UserMessage item={item} threadId={threadId} isLastUser={isLastUser} />;
     case "text":
-      return <AssistantText item={item} fresh={fresh} threadId={threadId} />;
+      return <AssistantText item={item} fresh={fresh} threadId={threadId} embedded={embedded} />;
     case "thinking":
       return <ThinkingBlock item={item} />;
     case "tool":
@@ -177,18 +184,44 @@ const ENTER: Record<ChatItem["kind"], string> = {
  * Room for the copy / edit row inside the wrapper's box, taken back by the negative margin: settled items clip what
  * overflows them (`content-visibility`). An answer's row fits in the gap below it.
  */
-const ACTIONS_ROOM: Partial<Record<ChatItem["kind"], string>> = { text: "pb-4 -mb-4", user: "pb-2 -mb-2" };
+const ACTIONS_ROOM: Partial<Record<ChatItem["kind"], string>> = {
+  text: "pb-4 -mb-4",
+  group_post: "pb-4 -mb-4",
+  user: "pb-2 -mb-2",
+};
+
+/** Finished live items more than this far behind the tail opt into `content-visibility: auto` in long sessions. */
+const LIVE_SETTLE_DISTANCE = 12;
 
 /** One-line rows (tools, answered permissions): consecutive ones sit closer together, as a group. */
 function isRow(item: ChatItem | null): boolean {
   return item !== null && (item.kind === "tool" || (item.kind === "permission" && item.state !== "pending"));
 }
 
-function isSettledItem(item: ChatItem, fresh: boolean): boolean {
-  if (fresh) return false;
+interface TimelineMeta {
+  hasPlanItems: boolean;
+  latestPlanItemId: string | null;
+  firstPlanToolIdx: number;
+  lastUserId: string | null;
+  backgroundTools: ToolItem[];
+  defaultOpenDiffs: Set<string>;
+}
+
+/** The same items, except more words in the last text / thinking block. */
+function onlyWordsChanged(before: readonly ChatItem[], after: readonly ChatItem[]): boolean {
+  const last = after.length - 1;
+  const [a, b] = [before[last], after[last]];
+  if (before.length !== after.length || !a || !b || a.id !== b.id || a.kind !== b.kind) return false;
+  if (b.kind !== "text" && b.kind !== "thinking") return false;
+  for (let i = 0; i < last; i++) if (before[i] !== after[i]) return false;
+  return true;
+}
+
+function isSettledItem(item: ChatItem, keepUnsettled: boolean, distFromEnd: number): boolean {
   if ((item.kind === "text" || item.kind === "thinking") && item.streaming) return false;
   if (item.kind === "permission" && item.state === "pending") return false;
   if (item.kind === "tool" && (item.status === "running" || item.status === "background")) return false;
+  if (keepUnsettled && distFromEnd < LIVE_SETTLE_DISTANCE) return false;
   return true;
 }
 
@@ -234,13 +267,33 @@ export const Timeline = memo(function Timeline({
     if (start !== windowStart) setWindowStart(start);
   }
   const effectiveStart = Math.min(windowStart, items.length);
-  const prependAnchorRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const effectiveStartRef = useRef(effectiveStart);
+  effectiveStartRef.current = effectiveStart;
+
+  const prependAnchorRef = useRef<{
+    el: HTMLElement | null;
+    prevRectTop: number;
+    prevHeight: number;
+    prevTop: number;
+  } | null>(null);
+  const pendingPrependRef = useRef(false);
   const pendingJumpRef = useRef<string | null>(null);
 
   const taskPlan = useLive((s) => (embedded ? EMPTY_PLAN : (s.threads[threadId]?.taskPlan ?? EMPTY_PLAN)));
 
-  // Single O(N) pass over `items` (memoized by array ref) instead of four separate scans per render.
+  // Streaming only replaces the last text / thinking item: nothing below depends on its words, so the previous scan
+  // stands (comparing references is all it costs). Any other item that changed, wherever it is, means a new scan.
+  const metaCacheRef = useRef<{ items: readonly ChatItem[]; value: TimelineMeta } | null>(null);
+
   const meta = useMemo(() => {
+    const cached = metaCacheRef.current;
+    if (cached && onlyWordsChanged(cached.items, items)) {
+      metaCacheRef.current = { items, value: cached.value };
+      return cached.value;
+    }
+
     let hasPlanItems = false;
     let latestPlanItemId: string | null = null;
     let firstPlanToolIdx = -1;
@@ -263,7 +316,7 @@ export const Timeline = memo(function Timeline({
         }
       }
     }
-    return {
+    const value: TimelineMeta = {
       hasPlanItems,
       latestPlanItemId,
       firstPlanToolIdx: hasPlanItems ? -1 : firstPlanToolIdx,
@@ -271,9 +324,12 @@ export const Timeline = memo(function Timeline({
       backgroundTools,
       defaultOpenDiffs: computeDefaultOpenDiffIds(items),
     };
+    metaCacheRef.current = { items, value };
+    return value;
   }, [items]);
 
   const hiddenCount = effectiveStart;
+  const hasHidden = hiddenCount > 0;
   const visibleItems = useMemo(
     () => (effectiveStart === 0 ? items : items.slice(effectiveStart)),
     [items, effectiveStart],
@@ -281,29 +337,55 @@ export const Timeline = memo(function Timeline({
 
   const expandWindow = useCallback(
     (step = TIMELINE_WINDOW_STEP) => {
-      if (effectiveStart <= 0) return;
+      if (effectiveStartRef.current <= 0) return;
       if (scrollRoot) {
-        prependAnchorRef.current = { prevHeight: scrollRoot.scrollHeight, prevTop: scrollRoot.scrollTop };
+        // Anchor on the first currently-visible timeline item so prepending above is exact (0 px jump) even with
+        // `content-visibility: auto`, Chromium's native scroll anchoring, or concurrent streaming at the bottom.
+        const rootTop = scrollRoot.getBoundingClientRect().top;
+        const nodes = scrollRoot.querySelectorAll<HTMLElement>("[data-timeline-item]");
+        let anchorEl: HTMLElement | null = null;
+        for (const node of nodes) {
+          if (node.getBoundingClientRect().bottom > rootTop) {
+            anchorEl = node;
+            break;
+          }
+        }
+        if (!anchorEl) anchorEl = nodes[0] ?? null;
+        prependAnchorRef.current = {
+          el: anchorEl,
+          prevRectTop: anchorEl ? anchorEl.getBoundingClientRect().top : 0,
+          prevHeight: scrollRoot.scrollHeight,
+          prevTop: scrollRoot.scrollTop,
+        };
         scrollRoot.dataset.timelinePrepending = "1";
       }
+      const list = itemsRef.current;
       setWindowStart((prev) => {
-        const clamped = Math.min(prev, items.length);
-        const targetVisible = items.length - clamped + step;
-        const next = computeWindowStart(items, targetVisible);
+        const clamped = Math.min(prev, list.length);
+        const targetVisible = list.length - clamped + step;
+        const next = computeWindowStart(list, targetVisible);
         return Math.min(next, Math.max(0, clamped - 1));
       });
     },
-    [effectiveStart, items, scrollRoot],
+    [scrollRoot],
   );
 
   // Preserve scroll position seamlessly when earlier items are prepended above the viewport.
   useLayoutEffect(() => {
+    pendingPrependRef.current = false;
     const anchor = prependAnchorRef.current;
     if (!anchor || !scrollRoot) return;
     prependAnchorRef.current = null;
-    const delta = scrollRoot.scrollHeight - anchor.prevHeight;
-    if (delta > 0) {
-      scrollRoot.scrollTop = anchor.prevTop + delta;
+    if (anchor.el && anchor.el.isConnected) {
+      const shift = anchor.el.getBoundingClientRect().top - anchor.prevRectTop;
+      if (Math.abs(shift) > 0.5) {
+        scrollRoot.scrollTop += shift;
+      }
+    } else {
+      const delta = scrollRoot.scrollHeight - anchor.prevHeight;
+      if (delta > 0) {
+        scrollRoot.scrollTop = anchor.prevTop + delta;
+      }
     }
     const raf = requestAnimationFrame(() => {
       delete scrollRoot.dataset.timelinePrepending;
@@ -312,24 +394,22 @@ export const Timeline = memo(function Timeline({
   }, [effectiveStart, scrollRoot]);
 
   // Auto-prepend earlier turns when the user scrolls upward near the top of the scroller.
+  // Dependencies exclude `items` so streaming deltas never tear down the listener.
   useEffect(() => {
-    if (embedded || !scrollRoot || hiddenCount === 0) return;
+    if (embedded || !scrollRoot || !hasHidden) return;
     let lastTop = scrollRoot.scrollTop;
-    let armed = lastTop > PREPEND_TRIGGER_PX;
-    let pending = false;
     const onScroll = () => {
       const top = scrollRoot.scrollTop;
-      if (top > PREPEND_TRIGGER_PX) {
-        armed = true;
-      } else if (armed && !pending && top < lastTop - 1 && top < PREPEND_TRIGGER_PX) {
-        pending = true;
+      // Only a move upwards loads more: a short window (folded tools) never gets past the trigger distance.
+      if (!pendingPrependRef.current && top < lastTop - 1 && top < PREPEND_TRIGGER_PX) {
+        pendingPrependRef.current = true;
         expandWindow();
       }
       lastTop = top;
     };
     scrollRoot.addEventListener("scroll", onScroll, { passive: true });
     return () => scrollRoot.removeEventListener("scroll", onScroll);
-  }, [embedded, scrollRoot, hiddenCount, expandWindow]);
+  }, [embedded, scrollRoot, hasHidden, expandWindow]);
 
   const foldPlanTools = meta.hasPlanItems || taskPlan.length > 0 || active;
   const hasUser = meta.lastUserId !== null;
@@ -372,7 +452,7 @@ export const Timeline = memo(function Timeline({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => expandWindow()}
+            onClick={() => expandWindow(48)}
             className="h-7 gap-1.5 rounded-full text-xs text-muted-foreground hover:text-foreground"
           >
             <ChevronUp className="size-3.5" aria-hidden />
@@ -393,12 +473,14 @@ export const Timeline = memo(function Timeline({
           return null;
         }
         const fresh = !seen.has(item.id);
-        const settled = isSettledItem(item, fresh || arrivedHidden.has(item.id));
+        const distFromEnd = items.length - 1 - idx;
+        const settled = !arrivedHidden.has(item.id) && isSettledItem(item, fresh, distFromEnd);
         const grouped = isRow(item) && isRow(previous);
         previous = item;
         return (
           <div
             key={item.id}
+            data-timeline-item={item.id}
             id={item.kind === "tool" ? `tool-item-${item.id}` : undefined}
             className={cn(
               // An item with nothing to show must not leave a double gap.
@@ -421,6 +503,7 @@ export const Timeline = memo(function Timeline({
               defaultOpenDiff={fresh || meta.defaultOpenDiffs.has(item.id)}
               planActive={active && item.kind === "task_plan" && item.id === meta.latestPlanItemId}
               isLatestPlan={item.kind === "task_plan" && item.id === meta.latestPlanItemId}
+              embedded={embedded}
             />
           </div>
         );
