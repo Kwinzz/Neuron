@@ -112,6 +112,13 @@ enum Cmd {
         input: GroupNonstopInput,
         reply: Reply,
     },
+    /// Sets a participant aside until then (0: until further notice), or takes it back (`None`).
+    Aside {
+        group: String,
+        member: String,
+        until: Option<i64>,
+        reply: Reply,
+    },
     /// From time to time: looks after the groups that work 24/7.
     Tick,
     /// `member`, a new hidden chat, joins the group under the name of its model.
@@ -274,6 +281,11 @@ impl Groups {
         self.ask(|reply| Cmd::Nonstop { group, input, reply }).await
     }
 
+    pub async fn aside(&self, group: &str, member: &str, until: Option<i64>) -> AppResult<()> {
+        let (group, member) = (group.to_string(), member.to_string());
+        self.ask(|reply| Cmd::Aside { group, member, until, reply }).await
+    }
+
     /// `member` (a hidden chat of the group) takes part from now on, named after `base`.
     pub async fn join(&self, group: &str, member: &str, base: &str) -> AppResult<()> {
         let (group, member, base) = (group.to_string(), member.to_string(), base.to_string());
@@ -363,6 +375,8 @@ struct Room {
     /// Rounds in a row without any work.
     idle_rounds: u32,
     nonstop: Option<GroupNonstop>,
+    /// Percentage of a subscription from which a participant rests, while they work by themselves.
+    quota_limit: u32,
     /// 24/7 work: the last request got no answer, the user is away.
     away: bool,
     /// What the 24/7 work knows of each participant.
@@ -451,6 +465,12 @@ impl Rooms {
                 let _ = reply.send(done);
                 if ok { self.advance(&group).await } else { Ok(()) }
             }
+            Cmd::Aside { group, member, until, reply } => {
+                let done = self.set_aside(&group, &member, until).await;
+                let ok = done.is_ok();
+                let _ = reply.send(done);
+                if ok { self.advance(&group).await } else { Ok(()) }
+            }
             Cmd::Tick => self.tick().await,
             Cmd::Join { group, member, base, reply } => {
                 let done = self.join(&group, &member, &base).await;
@@ -513,12 +533,13 @@ impl Rooms {
     async fn room(&mut self, group: &str) -> AppResult<&mut Room> {
         if !self.open.contains_key(group) {
             let id = group.to_string();
-            let (head, rows, work_until, nonstop) = self
+            let (head, rows, work_until, nonstop, quota_limit) = self
                 .state
                 .db
                 .call(move |c| {
                     let rows = groups::member_rows(c, &id)?;
-                    Ok((groups::head(c, &id)?, rows, groups::work_until(c, &id)?, groups::nonstop(c, &id)?))
+                    let limit = groups::last_nonstop(c, &id).map_or(95, |(_, limit)| limit);
+                    Ok((groups::head(c, &id)?, rows, groups::work_until(c, &id)?, groups::nonstop(c, &id)?, limit))
                 })
                 .await?;
             let (phase, max_turns, round_seq) = head
@@ -529,6 +550,7 @@ impl Rooms {
                     let mut m = Member::new(r.thread_id, r.handle, r.agent);
                     (m.seen, m.last_other, m.turns) = (r.seen_seq, r.last_other, r.turns);
                     m.wake = Wake::from_db(r.wake);
+                    m.aside = r.aside;
                     m
                 })
                 .collect();
@@ -546,6 +568,7 @@ impl Rooms {
                 worked: false,
                 idle_rounds: 0,
                 nonstop,
+                quota_limit,
                 away: false,
                 watch: HashMap::new(),
             };
@@ -693,7 +716,7 @@ impl Rooms {
         };
         self.emit(group, AgentEvent::UserMessage { message_id, text: text.clone(), attachments, from: origin });
         let room = self.room(group).await?;
-        let targets = names::mentions(&text, &room.names());
+        let targets = room.schedule.audience(names::mentions(&text, &room.names()));
         room.schedule.user_message(seq, &targets);
         room.watch.values_mut().for_each(Watch::stirred);
         room.away = false;
@@ -870,7 +893,12 @@ impl Rooms {
     async fn set_work_until(&mut self, group: &str, until: Option<i64>) -> AppResult<()> {
         let id = group.to_string();
         self.state.db.call(move |c| groups::set_work_until(c, &id, until)).await?;
-        self.room(group).await?.work_until = until;
+        let room = self.room(group).await?;
+        room.work_until = until;
+        if until.is_none() && !room.at_it() {
+            room.schedule.forget_rests();
+            room.watch.values_mut().for_each(|w| w.quota_until = None);
+        }
         Ok(())
     }
 
@@ -878,6 +906,10 @@ impl Rooms {
     async fn new_round(&mut self, group: &str) -> AppResult<bool> {
         let room = self.room(group).await?;
         let Some(until) = room.work_until.filter(|_| !room.schedule.held) else { return Ok(false) };
+        if now_ms() < until && room.schedule.all_resting() && room.back_before(until) {
+            // Everyone rests: the work goes on at the first reset.
+            return Ok(false);
+        }
         room.idle_rounds = if room.worked { 0 } else { room.idle_rounds + 1 };
         room.worked = false;
         let over = if now_ms() >= until {
@@ -925,11 +957,12 @@ impl Rooms {
         if nonstop.is_some() {
             room.work_until = None;
         }
+        if let Some(n) = &nonstop {
+            room.quota_limit = n.quota_limit;
+        }
         if nonstop.as_ref().is_none_or(|n| n.paused) {
-            // Quotas only hold the 24/7 work back: the user may still ask anything.
-            for m in &mut room.schedule.members {
-                m.resting = false;
-            }
+            // Quotas only hold back the work they do by themselves: the user may still ask anything.
+            room.schedule.forget_rests();
         }
         room.nonstop = nonstop;
         Ok(())
@@ -1011,8 +1044,62 @@ impl Rooms {
         Ok(())
     }
 
+    async fn set_aside(&mut self, group: &str, member: &str, until: Option<i64>) -> AppResult<()> {
+        let room = self.room(group).await?;
+        let Some(m) = room.schedule.member(member) else { return Err(not_a_member()) };
+        if m.aside == until {
+            return Ok(());
+        }
+        let (handle, running, alone) = (m.handle.clone(), m.running, room.schedule.members.len() < 2);
+        let Some(at) = until else {
+            let text = crate::tr!("@{handle} est de retour.", "@{handle} is back.");
+            self.notice(group, GroupNoticeLevel::Info, None, &text).await?;
+            let room = self.room(group).await?;
+            room.watch(member).restarted(now_ms());
+            room.schedule.set_aside(member, None);
+            return Ok(());
+        };
+        if alone {
+            return Err(AppError::Invalid(crate::tr!(
+                "c'est la seule IA du chat : arrête-la, ou mets le travail en pause",
+                "it is the only AI of this chat: stop it, or pause the work"
+            )));
+        }
+        room.schedule.set_aside(member, Some(at));
+        if running {
+            self.state.agents.stop(&self.state.events, &self.state.db, member)?;
+        }
+        let (gid, mid) = (group.to_string(), member.to_string());
+        let left = self.state.db.call(move |c| groups::release_tasks(c, &gid, &mid, now_ms())).await?;
+        let mut text = crate::tr!(
+            "@{handle} est mise au repos par l'utilisateur. Elle ne travaille plus, sauf si on la mentionne : elle \
+             répond, puis se remet au repos. À garder pour ce qui a vraiment besoin d'elle.",
+            "@{handle} was set aside by the user. It no longer works, unless it is mentioned: it answers, then rests \
+             again. Keep that for what really needs it."
+        );
+        if left > 0 {
+            text.push_str(crate::i18n::pick(
+                " Ses tâches sont à reprendre par les autres (vérifiez d'abord ce qui est déjà fait).",
+                " Its tasks are for the others to take (check first what is already done).",
+            ));
+        }
+        self.notice(group, GroupNoticeLevel::Info, None, &text).await
+    }
+
     /// Looks after the groups that work 24/7: nobody waits for long, whatever happens.
     async fn tick(&mut self) -> AppResult<()> {
+        for (group, member) in self.state.db.call(|c| groups::rested(c, now_ms())).await? {
+            if let Err(err) = self.set_aside(&group, &member, None).await {
+                tracing::warn!(%err, group = %group, "end of a rest");
+            }
+            self.advance(&group).await?;
+        }
+        let looping: Vec<String> = self.open.iter().filter(|(_, r)| r.looping()).map(|(id, _)| id.clone()).collect();
+        for id in looping {
+            if let Err(err) = self.spare_quotas(&id).await {
+                tracing::warn!(%err, group = %id, "continuous work");
+            }
+        }
         let ids = self.state.db.call(|c| groups::nonstop_ids(c)).await?;
         if !ids.is_empty() {
             nonstop::keep_awake();
@@ -1023,6 +1110,22 @@ impl Rooms {
             }
         }
         Ok(())
+    }
+
+    /// Continuous work: turns well above the quota limit stop, and whoever is back from a rest goes on.
+    async fn spare_quotas(&mut self, group: &str) -> AppResult<()> {
+        let windows = self.quotas(group).await?;
+        let state = Arc::clone(&self.state);
+        let room = self.room(group).await?;
+        let limit = room.quota_limit;
+        for m in room.schedule.members.clone().iter().filter(|m| m.running && !m.on_call) {
+            let used: Vec<_> = windows.get(&m.id).map(|w| w.iter().collect()).unwrap_or_default();
+            if !room.watch(&m.id).interrupted && nonstop::overrun(&used, limit) {
+                room.watch(&m.id).interrupted = true;
+                state.agents.stop(&state.events, &state.db, &m.id)?;
+            }
+        }
+        self.advance(group).await
     }
 
     async fn look_after(&mut self, group: &str) -> AppResult<()> {
@@ -1056,11 +1159,13 @@ impl Rooms {
                     seen_at.get(&m.id).copied().unwrap_or(now)
                 };
                 let used: Vec<_> = windows.get(&m.id).map(|w| w.iter().collect()).unwrap_or_default();
-                if now - last >= nonstop::STUCK || nonstop::overrun(&used, limit) {
+                if now - last >= nonstop::STUCK || (!m.on_call && nonstop::overrun(&used, limit)) {
                     tracing::info!(thread = %m.id, "24/7 work: turn interrupted (stuck, or quota)");
                     watch.interrupted = true;
                     state.agents.stop(&state.events, &state.db, &m.id)?;
                 }
+            } else if m.aside.is_some() {
+                continue;
             } else if m.benched {
                 if watch.quota_until.is_none() && watch.retry_at.is_some_and(|at| at <= now) {
                     watch.retry_at = None;
@@ -1091,29 +1196,49 @@ impl Rooms {
         Ok(members.iter().map(|m| (m.thread_id.clone(), windows(m))).collect())
     }
 
-    /// 24/7 work: who used up its subscription rests, and leaves its tasks to the others when it is for long.
+    /// Work without the user: who used up its subscription rests until asked by name, and leaves its tasks to the others when it is for long.
     async fn rest(&mut self, group: &str) -> AppResult<()> {
         let now = now_ms();
         let windows = self.quotas(group).await?;
         let room = self.room(group).await?;
-        let Some(limit) = room.nonstop.as_ref().map(|n| n.quota_limit) else { return Ok(()) };
+        let limit = room.quota_limit;
         let mut leaving = Vec::new();
         for (id, windows) in &windows {
-            let until = nonstop::quota_rest(&windows.iter().collect::<Vec<_>>(), limit, now);
-            let before = std::mem::replace(&mut room.watch(id).quota_until, until);
-            room.schedule.set_resting(id, until.is_some());
-            if let (None, Some(until)) = (before, until) {
-                leaving.push((id.clone(), groups_handle(&room.schedule, id), until - now, windows.clone()));
+            let used: Vec<_> = windows.iter().collect();
+            let (until, spent) = (nonstop::quota_rest(&used, limit, now), nonstop::spent(&used));
+            let watch = room.watch(id);
+            let before = std::mem::replace(&mut watch.quota_until, until);
+            // Not when the user stopped it.
+            let cut = until.is_some() && watch.retry_at.is_some();
+            room.schedule.set_resting(id, until.is_some(), spent);
+            if cut && room.schedule.member(id).is_some_and(|m| m.benched) {
+                room.watch(id).retry_at = None;
+                room.schedule.park(id);
+            }
+            let aside = room.schedule.member(id).is_none_or(|m| m.aside.is_some());
+            if let (None, Some(until), false) = (before, until, aside) {
+                leaving.push((
+                    id.clone(),
+                    groups_handle(&room.schedule, id),
+                    until - now,
+                    nonstop::describe(&used),
+                    spent,
+                ));
             }
         }
         let alone = room.schedule.members.len() < 2;
-        for (id, handle, wait, windows) in leaving {
+        for (id, handle, wait, used, spent) in leaving {
             let (hours, minutes) = (wait / 3_600_000, wait % 3_600_000 / 60_000);
-            let used = nonstop::describe(&windows.iter().collect::<Vec<_>>());
             let mut text = crate::tr!(
                 "@{handle} se repose : quota atteint ({used}). Reprise dans {hours} h {minutes:02}.",
                 "@{handle} rests: quota reached ({used}). Back in {hours} h {minutes:02}."
             );
+            if !spent && !alone {
+                text.push_str(&crate::tr!(
+                    " Si vous avez vraiment besoin d'elle, mentionnez @{handle} : elle répond, puis se remet au repos.",
+                    " If you really need it, mention @{handle}: it answers, then rests again."
+                ));
+            }
             if wait >= nonstop::LONG_REST && !alone {
                 let (gid, mid) = (group.to_string(), id.clone());
                 if self.state.db.call(move |c| groups::release_tasks(c, &gid, &mid, now)).await? > 0 {
@@ -1160,7 +1285,7 @@ impl Rooms {
         let room = self.room(group).await?;
         room.schedule.tasks_left(&busy);
         room.schedule.endless = room.at_it();
-        if room.at_it() {
+        if room.at_it() || room.looping() {
             self.rest(group).await?;
         }
         let room = self.room(group).await?;
@@ -1182,7 +1307,7 @@ impl Rooms {
         room.phase = match &step {
             Step::Start(_) | Step::Working => GroupPhase::Running,
             // Waiting for a quota or the next round: it is still at it.
-            _ if room.at_it() => GroupPhase::Running,
+            _ if room.stays() => GroupPhase::Running,
             Step::Paused => GroupPhase::Paused,
             Step::Settled if !held => GroupPhase::Done,
             // Stopped by the user, or left as it was when Neuron closed.
@@ -1217,6 +1342,9 @@ impl Rooms {
         let answered: Vec<String> =
             m.answered_by.iter().map(|id| format!("@{}", groups_handle(&room.schedule, id))).collect();
         let work = room.nonstop.clone().filter(|_| room.at_it());
+        let called = m.is_called();
+        let asleep: HashSet<String> =
+            room.schedule.members.iter().filter(|m| m.asleep()).map(|m| m.id.clone()).collect();
         let (messages, latest, tasks, origin, unbriefed) = {
             let (gid, mid) = (group.to_string(), member.to_string());
             self.state
@@ -1258,13 +1386,25 @@ impl Rooms {
                 said.join("\n\n")
             );
         }
-        if let Some(work) = work {
+        if called {
+            text.push_str(crate::i18n::pick(
+                "\n\n(Tu es au repos, on t'a réveillé pour ce message : réponds, fais ce qui est demandé s'il y a du \
+                 travail, et rien de plus. Tu te remets au repos à la fin de ce tour.)",
+                "\n\n(You are resting and were woken up for this message: answer, do what is asked if there is work, \
+                 and nothing more. You rest again at the end of this turn.)",
+            ));
+        } else if let Some(work) = work {
             let windows = self.quotas(group).await?;
             let quotas: Vec<String> = names
                 .iter()
                 .filter_map(|n| {
                     let used = nonstop::describe(&windows.get(&n.id)?.iter().collect::<Vec<_>>());
-                    (!used.is_empty()).then(|| format!("@{} : {used}", n.handle))
+                    let rests = if asleep.contains(&n.id) {
+                        crate::i18n::pick(" (au repos, une mention la réveille)", " (resting, a mention wakes it)")
+                    } else {
+                        ""
+                    };
+                    (!used.is_empty()).then(|| format!("@{} : {used}{rests}", n.handle))
                 })
                 .collect();
             text.push_str(&nonstop_note(&work, wake == Wake::Round, names.len() == 1, &quotas));
@@ -1292,6 +1432,8 @@ impl Rooms {
         let room = self.room(group).await?;
         let running = room.schedule.running() > 0;
         let at_it = room.at_it();
+        let looping = room.looping();
+        let stays = room.stays();
         if running {
             room.phase = GroupPhase::Running;
         }
@@ -1304,6 +1446,9 @@ impl Rooms {
             (false, _) if at_it => {
                 (ThreadStatus::Running, Some(crate::tr!("24h/24 : en attente de la suite", "24/7: waiting to go on")))
             }
+            (false, _) if stays => {
+                (ThreadStatus::Running, Some(crate::tr!("en attente du retour des quotas", "waiting for quotas")))
+            }
             (false, _) => match phase {
                 GroupPhase::Idle => (ThreadStatus::Idle, None),
                 GroupPhase::Stopped => (ThreadStatus::Cancelled, None),
@@ -1312,13 +1457,21 @@ impl Rooms {
         };
         let status_changed = room.status.as_ref() != Some(&status);
         // First look at a group that isn't working (after a start of Neuron): its status is the saved one.
-        let set_status = status_changed && (running || at_it || room.status.is_some());
+        let set_status = status_changed && (running || stays || room.status.is_some());
         let resting: Vec<(String, bool)> =
             room.schedule.members.iter().filter(|m| at_it && !m.running).map(|m| (m.id.clone(), m.benched)).collect();
         let mut rests: HashMap<String, groups::GroupRest> = resting
             .into_iter()
             .filter_map(|(id, benched)| Some((id.clone(), room.watch(&id).rest(benched)?)))
             .collect();
+        for m in &room.schedule.members {
+            if let Some(until) = room.watch.get(&m.id).and_then(|w| w.quota_until).filter(|_| looping && !m.running) {
+                rests.insert(m.id.clone(), groups::GroupRest { reason: groups::GroupRestReason::Quota, until });
+            }
+            if let Some(until) = m.aside {
+                rests.insert(m.id.clone(), groups::GroupRest { reason: groups::GroupRestReason::User, until });
+            }
+        }
         let rows: Vec<(String, i64, u32, u8, Option<groups::GroupRest>)> = room
             .schedule
             .members
@@ -1397,14 +1550,35 @@ impl Room {
         !self.schedule.held && self.nonstop.as_ref().is_some_and(|n| !n.paused)
     }
 
+    /// Continuous work until a time, under way.
+    fn looping(&self) -> bool {
+        !self.schedule.held && self.work_until.is_some()
+    }
+
+    /// Still at work even if nobody runs: the next round, or a reset, will come.
+    fn stays(&self) -> bool {
+        self.at_it() || (self.looping() && self.schedule.all_resting())
+    }
+
+    /// Someone's subscription resets before `until`.
+    fn back_before(&self, until: i64) -> bool {
+        let back = |m: &Member| self.watch.get(&m.id).and_then(|w| w.quota_until).is_some_and(|at| at < until);
+        self.schedule.members.iter().any(|m| m.aside.is_none() && back(m))
+    }
+
     fn watch(&mut self, member: &str) -> &mut Watch {
         self.watch.entry(member.to_string()).or_insert_with(|| Watch::new(now_ms()))
     }
 
     /// The first participant able to start a round now, in order.
     fn free_hand(&mut self) -> Option<String> {
-        let free: Vec<String> =
-            self.schedule.members.iter().filter(|m| !m.benched && !m.resting).map(|m| m.id.clone()).collect();
+        let free: Vec<String> = self
+            .schedule
+            .members
+            .iter()
+            .filter(|m| !m.benched && !m.resting && m.aside.is_none())
+            .map(|m| m.id.clone())
+            .collect();
         free.into_iter().find(|id| self.watch(id).eager())
     }
 }

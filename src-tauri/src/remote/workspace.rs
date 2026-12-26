@@ -143,6 +143,7 @@ pub fn capabilities(settings: &RemoteSettings) -> RemoteCapabilities {
         event_filter: true,
         group_chats: true,
         group_nonstop: true,
+        group_rest: true,
     }
 }
 

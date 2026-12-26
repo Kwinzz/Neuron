@@ -6,6 +6,7 @@
 //! - After that, an agent only takes a turn when it is mentioned, given a task, or still owns an unfinished task.
 //! - Who mentions colleagues reads their answers, once all of them are done.
 //! - What a participant reads during its turn (`neuron_group`) doesn't wake it again, unless a mention stays unanswered.
+//! - An agent the user set aside only answers a message of the user that names it.
 //! - An agent out of turns waits: the group pauses when nobody else can go on.
 
 use crate::agents::events::AgentKind;
@@ -74,8 +75,16 @@ pub struct Member {
     pub running: bool,
     /// Failed or stopped: left alone until the user speaks or resumes it.
     pub benched: bool,
-    /// Subscription used up: what it must do waits.
+    /// Subscription near its limit: what it must do waits, unless it is asked by name.
     pub resting: bool,
+    /// Nothing left of its subscription: even that waits.
+    pub spent: bool,
+    /// Set aside by the user until then (Unix ms, 0: until they say so).
+    pub aside: Option<i64>,
+    /// Set aside or resting, but asked by name (by the user or a colleague): it takes one turn.
+    called: bool,
+    /// Its current turn is that one.
+    pub on_call: bool,
     /// Position of the message that announced it, until its first turn: what came before was for the others.
     pub joined_at: Option<i64>,
     /// Reads its message at the end of its turn: it finished the last task handed out by that one.
@@ -109,6 +118,10 @@ impl Member {
             running: false,
             benched: false,
             resting: false,
+            spent: false,
+            aside: None,
+            called: false,
+            on_call: false,
             joined_at: None,
             reports_to: None,
             owes: Vec::new(),
@@ -122,6 +135,16 @@ impl Member {
 
     fn has_news(&self) -> bool {
         self.last_other > self.seen
+    }
+
+    /// Only works when asked by name.
+    pub fn asleep(&self) -> bool {
+        self.resting || self.aside.is_some()
+    }
+
+    /// Asleep, but asked by name.
+    pub fn is_called(&self) -> bool {
+        self.called && self.asleep()
     }
 }
 
@@ -176,6 +199,34 @@ impl Schedule {
         self.members.iter().filter(|m| m.running).count()
     }
 
+    /// Who a message of the user is for (empty: everyone): those it names, else those awake. Everyone asleep: the
+    /// first one that still can, the user must get an answer.
+    pub fn audience(&self, named: Vec<String>) -> Vec<String> {
+        if !named.is_empty() || !self.members.iter().any(Member::asleep) {
+            return named;
+        }
+        let awake: Vec<String> = self.members.iter().filter(|m| !m.asleep()).map(|m| m.id.clone()).collect();
+        if !awake.is_empty() {
+            return awake;
+        }
+        let first = self.members.iter().find(|m| !m.spent).or(self.members.first());
+        first.map(|m| m.id.clone()).into_iter().collect()
+    }
+
+    /// The user sets a participant aside, or takes it back (`None`).
+    pub fn set_aside(&mut self, id: &str, aside: Option<i64>) {
+        let busy = !self.held && self.running() > 0;
+        if let Some(m) = self.member_mut(id) {
+            m.aside = aside;
+            m.called = false;
+            if aside.is_none() {
+                m.benched = false;
+                // The others are at work: it catches up with them.
+                m.wake = (busy && !m.running && m.has_news()).then_some(Wake::News);
+            }
+        }
+    }
+
     /// A message of the user at `seq`, for `targets` (empty: everyone).
     pub fn user_message(&mut self, seq: i64, targets: &[String]) {
         let held = std::mem::replace(&mut self.held, false);
@@ -198,6 +249,7 @@ impl Schedule {
             m.owes.retain(|o| running && o.at <= seen);
             m.answered_by.clear();
             m.asked = targets.is_empty() || targets.contains(&m.id);
+            m.called = m.asked;
             m.answering = m.asked;
             if m.asked {
                 m.asked_at = seq;
@@ -214,6 +266,7 @@ impl Schedule {
             if mentions.contains(&m.id) {
                 m.wake = m.wake.or(Some(Wake::News));
                 if let Some(author) = author {
+                    m.called = true;
                     m.owes.push(Owed { asker: author.to_string(), at: seq, after: seq });
                 }
             }
@@ -241,6 +294,8 @@ impl Schedule {
     pub fn started(&mut self, id: &str, latest: i64) {
         if let Some(m) = self.member_mut(id) {
             m.running = true;
+            m.on_call = m.is_called();
+            m.called = false;
             m.turns += 1;
             m.joined_at = None;
             m.wake = None;
@@ -258,6 +313,7 @@ impl Schedule {
                 o.after = o.after.max(m.last_post);
             }
             m.seen = latest;
+            m.called = false;
             m.answered_by.clear();
         }
     }
@@ -266,6 +322,7 @@ impl Schedule {
     pub fn missed(&mut self, id: &str, seq: i64) {
         if let Some(m) = self.member_mut(id).filter(|m| m.seen >= seq) {
             m.seen = seq - 1;
+            m.called = true;
             m.wake = m.wake.or(Some(Wake::News));
         }
     }
@@ -309,6 +366,7 @@ impl Schedule {
         if let Some(m) = self.member_mut(id) {
             boss = m.reports_to.take();
             m.running = false;
+            m.on_call = false;
             // The end of a turn started before the user's message answers something else.
             // `handed` too: what a failed turn was handed counts as unread again.
             let asked_since = m.answering && m.asked_at > m.seen.max(m.handed);
@@ -316,8 +374,9 @@ impl Schedule {
             if end != TurnEnd::Answered && asked_since {
                 // The user wrote after stopping it (or before it failed): it takes that turn.
             } else if end != TurnEnd::Answered {
-                m.benched = true;
-                m.wake = None;
+                // Set aside in the middle of a turn: it can still be asked by name.
+                m.benched = m.aside.is_none();
+                m.wake = m.wake.filter(|_| m.aside.is_some() && m.called);
             } else {
                 // A mention posted during the turn is for the next one; « nothing to add » answers nobody.
                 let (seen, last_post) = (m.seen, m.last_post);
@@ -328,6 +387,7 @@ impl Schedule {
                     } else if o.at > m.handed {
                         // Read on the way and left unanswered: handed to it again, once.
                         m.seen = m.seen.min(o.at - 1);
+                        m.called = true;
                         m.wake = m.wake.or(Some(Wake::News));
                         later.push(o);
                     }
@@ -364,6 +424,7 @@ impl Schedule {
         self.shared = true;
         for m in &mut self.members {
             m.wake = None;
+            m.called = false;
             m.answering = false;
             m.owes.clear();
             m.answered_by.clear();
@@ -375,7 +436,7 @@ impl Schedule {
         for m in &mut self.members {
             m.turns = 0;
         }
-        let Some(lead) = self.members.iter_mut().find(|m| !m.benched) else { return false };
+        let Some(lead) = self.members.iter_mut().find(|m| !m.benched && !m.asleep()) else { return false };
         lead.wake = Some(Wake::Round);
         true
     }
@@ -395,10 +456,37 @@ impl Schedule {
         }
     }
 
-    pub fn set_resting(&mut self, id: &str, resting: bool) {
+    pub fn set_resting(&mut self, id: &str, resting: bool, spent: bool) {
+        let busy = !self.held && self.running() > 0;
         if let Some(m) = self.member_mut(id) {
-            m.resting = resting;
+            if m.resting && !resting && busy && !m.running && !m.benched && m.has_news() {
+                // Back while the others work: it catches up with them.
+                m.wake = m.wake.or(Some(Wake::News));
+            }
+            (m.resting, m.spent) = (resting, resting && spent);
         }
+    }
+
+    /// Interrupted or failed because of its subscription: it goes on at the reset, or answers if asked by name.
+    pub fn park(&mut self, id: &str) {
+        self.resume(Some(id));
+        if let Some(m) = self.member_mut(id) {
+            m.called = false;
+        }
+    }
+
+    /// Quotas no longer hold anyone back. What waited for a reset is dropped: nobody asked for it by name.
+    pub fn forget_rests(&mut self) {
+        for m in self.members.iter_mut().filter(|m| m.resting) {
+            (m.resting, m.spent) = (false, false);
+            m.wake = m.wake.filter(|_| m.called);
+        }
+    }
+
+    /// Continuous work: nobody can start a round now, but someone is only resting.
+    pub fn all_resting(&self) -> bool {
+        !self.members.iter().any(|m| !m.benched && !m.asleep())
+            && self.members.iter().any(|m| m.resting && m.aside.is_none())
     }
 
     /// Position to save for a participant: an interrupted turn is handed its messages again after a restart.
@@ -423,6 +511,7 @@ impl Schedule {
             m.turns = 0;
             if id.is_some() || m.benched || everyone_idle {
                 m.wake = Some(Wake::Resume);
+                m.called = id.is_some();
             } else if m.has_news() {
                 m.wake = m.wake.or(Some(Wake::News));
             }
@@ -443,13 +532,22 @@ impl Schedule {
             return if self.running() > 0 { Step::Working } else { Step::Settled };
         }
         for m in &mut self.members {
+            if m.aside.is_some() && !m.called {
+                // Nobody waits for it either.
+                m.wake = None;
+                m.answered_by.clear();
+                if !m.running {
+                    m.owes.clear();
+                }
+            }
             if m.benched || (m.wake == Some(Wake::News) && !m.has_news()) {
                 m.wake = None;
                 m.answered_by.clear();
             }
         }
         if self.running() == 0 && self.members.iter().all(|m| m.wake.is_none()) {
-            for m in self.members.iter_mut().filter(|m| !m.benched && task_owners.contains(&m.id)) {
+            for m in self.members.iter_mut().filter(|m| !m.benched && m.aside.is_none() && task_owners.contains(&m.id))
+            {
                 m.wake = Some(Wake::Task);
             }
         }
@@ -457,7 +555,7 @@ impl Schedule {
         let ready: Vec<_> = self
             .members
             .iter()
-            .filter(|m| !m.running && !m.resting && (max == 0 || m.turns < max))
+            .filter(|m| !m.running && (!m.resting || (m.called && !m.spent)) && (max == 0 || m.turns < max))
             .filter_map(|m| m.wake.map(|w| (m.id.clone(), w)))
             .collect();
         if !ready.is_empty() {
@@ -559,6 +657,91 @@ mod tests {
         s.ended("a", TurnEnd::Answered);
         s.ended("b", TurnEnd::Answered);
         assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn asleep_it_answers_whoever_calls_it_then_sleeps_again() {
+        let mut s = trio(6);
+        s.set_resting("c", true, false);
+        s.user_message(1, &s.audience(vec![]));
+        assert_eq!(go(&mut s, 1), ["a", "b"]);
+        s.post(2, Some("a"), &["c".into()]);
+        assert_eq!(go(&mut s, 2), ["c"]);
+        assert!(s.member("c").unwrap().on_call);
+        s.post(3, Some("c"), &["b".into()]);
+        s.ended("c", TurnEnd::Answered);
+        // A task or an answer to its own question waits for the reset.
+        s.assigned("c");
+        s.post(4, Some("b"), &[]);
+        assert_eq!(s.next(&[]), Step::Working);
+        // Nothing left at all: a call waits too.
+        s.set_resting("c", true, true);
+        s.post(5, Some("a"), &["c".into()]);
+        assert_eq!(s.next(&[]), Step::Working);
+        s.set_resting("c", false, false);
+        assert_eq!(go(&mut s, 5), ["c"]);
+        assert!(!s.member("c").unwrap().on_call);
+    }
+
+    #[test]
+    fn everyone_asleep_one_still_answers_the_user() {
+        let mut s = trio(6);
+        s.set_aside("a", Some(0));
+        s.set_resting("a", true, true);
+        s.set_aside("b", Some(0));
+        s.set_resting("c", true, false);
+        assert!(s.all_resting() && !s.new_round());
+        let one = s.audience(vec![]);
+        assert_eq!(one, ["b"]);
+        s.user_message(1, &one);
+        assert_eq!(go(&mut s, 1), ["b"]);
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Settled);
+    }
+
+    #[test]
+    fn interrupted_by_its_quota_it_goes_on_at_the_reset() {
+        let mut s = trio(6);
+        s.user_message(1, &["a".into()]);
+        go(&mut s, 1);
+        s.ended("a", TurnEnd::Stopped);
+        s.set_resting("a", true, false);
+        s.park("a");
+        assert_eq!(s.next(&[]), Step::Paused);
+        s.set_resting("a", false, false);
+        assert_eq!(go(&mut s, 1), ["a"]);
+    }
+
+    #[test]
+    fn set_aside_it_only_works_when_called() {
+        let mut s = trio(6);
+        s.set_aside("c", Some(0));
+        let everyone = s.audience(vec![]);
+        assert_eq!(everyone, ["a", "b"]);
+        s.user_message(1, &everyone);
+        assert_eq!(go(&mut s, 1), ["a", "b"]);
+        // Neither the messages of the others nor a task wake it.
+        s.post(2, Some("a"), &["b".into()]);
+        s.assigned("c");
+        assert_eq!(s.next(&["c".into()]), Step::Working);
+        s.ended("a", TurnEnd::Answered);
+        s.post(3, Some("b"), &[]);
+        s.ended("b", TurnEnd::Answered);
+        assert!(!go(&mut s, 3).contains(&"c".to_string()));
+        s.ended("a", TurnEnd::Answered);
+        s.ended("b", TurnEnd::Answered);
+        // By name: one turn, and it is aside again.
+        s.user_message(4, &s.audience(vec!["c".into()]));
+        assert!(go(&mut s, 4).contains(&"c".to_string()));
+        s.post(5, Some("c"), &[]);
+        s.ended("c", TurnEnd::Answered);
+        s.user_message(6, &s.audience(vec![]));
+        assert!(!go(&mut s, 6).contains(&"c".to_string()));
+        s.post(7, Some("a"), &[]);
+        // Taken back while the others work: it catches up.
+        s.set_aside("c", None);
+        assert_eq!(go(&mut s, 6), ["c"]);
+        assert!(s.audience(vec![]).is_empty());
     }
 
     #[test]

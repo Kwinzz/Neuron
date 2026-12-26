@@ -20,7 +20,13 @@ interface Addressee {
 
 const MAX_HEADER_ADDRESSEES = 3;
 
-/** Unique `@mentions` addressed in the message (excluding the author itself), for instant « who talks to whom » scanning. */
+/** Between the mentions that open a message: « @A, @B et @C ». */
+const BETWEEN_MENTIONS = /^[\s*,;:&+]*(?:(?:et|and)\s+)?$/i;
+
+/**
+ * Who the message is for: the `@mentions` that open it (excluding the author itself). One met further on is only a part
+ * of a message meant for the user.
+ */
 function extractAddressees(text: string, authorHandle: string, targets: readonly MentionTarget[] | null): Addressee[] {
   if (!targets || targets.length === 0) return [];
   const spans = findMentions(text, targets);
@@ -28,7 +34,10 @@ function extractAddressees(text: string, authorHandle: string, targets: readonly
   const selfLower = authorHandle.toLowerCase();
   const seen = new Set<string>();
   const out: Addressee[] = [];
+  let end = 0;
   for (const span of spans) {
+    if (!BETWEEN_MENTIONS.test(text.slice(end, span.start))) break;
+    end = span.end;
     const raw = text.slice(span.start, span.end);
     const word = raw.slice(1);
     const lower = word.toLowerCase();
@@ -69,6 +78,10 @@ export const GroupPost = memo(function GroupPost({
   );
   const time = new Date(item.ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   const accent = agentMeta(item.author.agent).color;
+
+  if (!item.text.trim()) {
+    return item.work ? <MemberWork author={item.author} work={item.work} standalone /> : null;
+  }
 
   return (
     <article aria-label={item.author.handle} className="flex min-w-0 gap-3">
@@ -111,8 +124,8 @@ export const GroupPost = memo(function GroupPost({
           )}
           <time className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{time}</time>
         </div>
-        {item.text.trim() !== "" && <AssistantText item={text} fresh={fresh} threadId={threadId} />}
-        {item.work && item.work.tools > 0 && <MemberWork author={item.author} work={item.work} />}
+        <AssistantText item={text} fresh={fresh} threadId={threadId} />
+        {item.work && (item.work.tools > 0 || item.work.files > 0) && <MemberWork author={item.author} work={item.work} />}
       </div>
     </article>
   );

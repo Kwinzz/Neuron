@@ -365,6 +365,12 @@ export const ipc = {
   /** 24/7 work: on (also resumes, or changes the goal / limit), paused, off. An ordinary chat becomes a group of one. */
   setGroupNonstop: (threadId: string, input: GroupNonstopInput) =>
     callThread(deviceOfThread(threadId), "set_group_nonstop", { threadId, input }),
+  /**
+   * Sets a participant aside until then (Unix ms, `0`: until further notice), or takes it back (`null`). Meanwhile it
+   * only answers messages of the user that name it. Paired computer: only with `RemoteCapabilities.groupRest`.
+   */
+  restGroupMember: (threadId: string, memberId: string, until: number | null) =>
+    call<void>(deviceOfThread(threadId), "rest_group_member", { threadId, memberId, until }),
   /** What a participant did behind one of its messages. */
   groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
     call<ChatItem[]>(deviceOfThread(memberId), "get_group_work", { memberId, fromSeq, toSeq }),

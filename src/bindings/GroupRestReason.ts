@@ -3,4 +3,4 @@
 /**
  * Why a participant of a group working around the clock isn't at work.
  */
-export type GroupRestReason = "quota" | "error" | "idle";
+export type GroupRestReason = "quota" | "error" | "idle" | "user";

@@ -28,4 +28,8 @@ groupChats: boolean,
 /**
  * Whether it can add AIs to a chat and make a group work 24/7.
  */
-groupNonstop: boolean, };
+groupNonstop: boolean, 
+/**
+ * Whether a participant of a group can be set aside.
+ */
+groupRest: boolean, };

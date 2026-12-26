@@ -11,7 +11,11 @@ import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { Timeline } from "../Timeline";
 
 /** « 12 actions · 3 fichiers modifiés »: the steps behind a message, read when it is first opened. */
-export const MemberWork = memo(function MemberWork({ author, work }: { author: GroupAuthor; work: GroupWork }) {
+export const MemberWork = memo(function MemberWork({
+  author,
+  work,
+  standalone = false,
+}: { author: GroupAuthor; work: GroupWork; standalone?: boolean }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<ChatItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +46,7 @@ export const MemberWork = memo(function MemberWork({ author, work }: { author: G
             )}
           />
           <span className="truncate">
+            {standalone && `${t("chat.groupWorkFinished", { name: author.handle })} · `}
             {t("chat.groupActions", { n: work.tools })}
             {work.files > 0 && ` · ${t("chat.groupFiles", { n: work.files })}`}
           </span>

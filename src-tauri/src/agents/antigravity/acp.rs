@@ -129,15 +129,16 @@ async fn write_json(stdin: &mut tokio::process::ChildStdin, value: &Value) -> bo
     stdin.write_all(line.as_bytes()).await.is_ok() && stdin.flush().await.is_ok()
 }
 
-fn pick_option_id(options: &[Value], allow: bool) -> String {
-    let preferred: &[&str] = if allow { &["allow_once", "allow"] } else { &["reject_once", "reject"] };
+/// The option that says yes (or no). `None`: there is none, and a refusal must never pick another one.
+fn pick_option_id(options: &[Value], allow: bool) -> Option<String> {
+    let preferred: &[&str] = if allow { &["allow_once", "allow"] } else { &["reject_once", "reject", "reject_always"] };
     for kind in preferred {
         if let Some(id) = options
             .iter()
             .find(|o| o.get("kind").and_then(Value::as_str) == Some(*kind))
             .and_then(|o| o.get("optionId").and_then(Value::as_str))
         {
-            return id.to_string();
+            return Some(id.to_string());
         }
     }
     let fallback_id = if allow { "allow" } else { "deny" };
@@ -146,24 +147,17 @@ fn pick_option_id(options: &[Value], allow: bool) -> String {
         .find(|o| o.get("optionId").and_then(Value::as_str) == Some(fallback_id))
         .and_then(|o| o.get("optionId").and_then(Value::as_str))
     {
-        return id.to_string();
+        return Some(id.to_string());
     }
-    let fallback = if allow { options.first() } else { options.last() };
-    fallback.and_then(|o| o.get("optionId").and_then(Value::as_str)).unwrap_or(fallback_id).to_string()
+    None
 }
 
 fn permission_reply(rpc_id: Value, options: &[Value], allow: bool) -> Value {
-    let option_id = pick_option_id(options, allow);
-    json!({
-        "jsonrpc": "2.0",
-        "id": rpc_id,
-        "result": {
-            "outcome": {
-                "outcome": "selected",
-                "optionId": option_id,
-            }
-        }
-    })
+    let outcome = match pick_option_id(options, allow) {
+        Some(id) => json!({"outcome": "selected", "optionId": id}),
+        None => json!({"outcome": "cancelled"}),
+    };
+    json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": outcome}})
 }
 
 fn config_current_value(options: &[Value], id: &str) -> Option<String> {
@@ -843,4 +837,16 @@ async fn run_loop(
     }
 
     let _ = ev_tx.send(AdapterEvent::Exited { code, stderr_tail });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_never_picks_an_option_that_allows() {
+        let only_yes = [json!({"optionId": "yes", "kind": "allow_once"})];
+        assert_eq!(pick_option_id(&only_yes, true).as_deref(), Some("yes"));
+        assert_eq!(pick_option_id(&only_yes, false), None);
+    }
 }

@@ -160,6 +160,27 @@ pub async fn set_group_nonstop(
     set_group_nonstop_inner(&state, thread_id, input).await
 }
 
+pub(crate) async fn rest_group_member_inner(
+    state: &AppState,
+    thread_id: String,
+    member_id: String,
+    until: Option<i64>,
+) -> AppResult<()> {
+    state.groups.aside(&thread_id, &member_id, until).await
+}
+
+/// Set a participant aside until then (Unix ms, 0: until further notice), or take it back (`None`). Meanwhile it only
+/// answers messages of the user that name it.
+#[tauri::command]
+pub async fn rest_group_member(
+    state: State<'_, Shared>,
+    thread_id: String,
+    member_id: String,
+    until: Option<i64>,
+) -> AppResult<()> {
+    rest_group_member_inner(&state, thread_id, member_id, until).await
+}
+
 pub(crate) async fn create_group_chat_inner(state: &Shared, input: NewGroupChatInput) -> AppResult<ThreadSummary> {
     let nonstop = input.nonstop.clone().filter(|n| n.mode == GroupNonstopMode::On);
     let alone = nonstop.is_some() && input.members.len() == 1;

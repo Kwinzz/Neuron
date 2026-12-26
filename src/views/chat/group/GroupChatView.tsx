@@ -23,6 +23,7 @@ import { useStickToBottom } from "../useStickToBottom";
 import { useStopOnEscape } from "../useStopOnEscape";
 import { GroupMembersBar } from "./GroupMembersBar";
 import { MemberLiveCard } from "./MemberLiveCard";
+import { foldGroupWork } from "./groupPosts";
 import { computeGroupMessageDelivery } from "./messageDelivery";
 import "../chat.css";
 
@@ -70,6 +71,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
 
   const loaded = thread?.loaded ?? false;
   const items = thread?.items ?? EMPTY_ITEMS;
+  const visibleItems = useMemo(() => foldGroupWork(items), [items]);
 
   // Latest published post/notice per participant so we can detect the exact render a live turn lands in the timeline.
   const latestItemByMember = useMemo(() => {
@@ -201,7 +203,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
 
   // Avoid popping up "Run the plan" when the user merely toggles Plan mode or sends `/plan` after a non-plan turn.
   // Adjusted synchronously during render (not in an effect) so `PlanFollowUp` never flashes for a frame on transition.
-  const lastItem = items.at(-1);
+  const lastItem = visibleItems.at(-1);
   const lastPostId = lastItem?.kind === "group_post" ? lastItem.id : null;
   // A mode that merely arrives with the thread's details (`known`) is not a switch: its plan can still be run.
   const [planGuard, setPlanGuard] = useState<{
@@ -234,21 +236,21 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
           ref={setContentEl}
           className={cn(
             "relative mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5",
-            loaded && (items.length > 0 || liveCardsCount > 0) ? "mb-auto" : "flex-1",
+            loaded && (visibleItems.length > 0 || liveCardsCount > 0) ? "mb-auto" : "flex-1",
           )}
         >
           {!loaded && thread?.error ? (
             <HistoryError threadId={threadId} error={thread.error} />
           ) : !loaded ? (
             <TimelineSkeleton />
-          ) : items.length === 0 && liveCardsCount === 0 ? (
+          ) : visibleItems.length === 0 && liveCardsCount === 0 ? (
             <div className="my-auto flex flex-col items-center justify-center py-12 text-center">
               <ChatLogo agent={agent} group={group} size={32} className="gap-2" />
               <h2 className="mt-3 text-base font-semibold text-foreground">{t("chat.emptyTitle")}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{t("chat.groupEmptyHint")}</p>
             </div>
           ) : (
-            <Timeline items={items} threadId={threadId} agent={agent} active={active} groupDelivery={delivery} />
+            <Timeline items={visibleItems} threadId={threadId} agent={agent} active={active} groupDelivery={delivery} />
           )}
           {loaded && liveCardsCount > 0 && (
             <div className="flex min-w-0 flex-col gap-4">

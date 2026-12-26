@@ -103,15 +103,17 @@ pub enum GroupRestReason {
     Error,
     /// It found nothing to do: asked again later.
     Idle,
+    /// Set aside by the user.
+    User,
 }
-text_enum!(GroupRestReason { Quota = "quota", Error = "error", Idle = "idle" } default Idle);
+text_enum!(GroupRestReason { Quota = "quota", Error = "error", Idle = "idle", User = "user" } default Idle);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GroupRest {
     pub reason: GroupRestReason,
-    /// When it goes back to work (Unix ms).
+    /// When it goes back to work (Unix ms; 0, for `user`: when they say so).
     #[ts(type = "number")]
     pub until: i64,
 }
@@ -168,7 +170,7 @@ pub struct GroupMember {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<GroupDelivery>,
-    /// 24/7 work, and it isn't working right now.
+    /// Set aside by the user; or 24/7 work, and it isn't working right now.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rest: Option<GroupRest>,
@@ -225,6 +227,8 @@ pub struct MemberRow {
     pub wake: u8,
     /// Last group message not written by this participant.
     pub last_other: i64,
+    /// Set aside by the user until then (0: until further notice).
+    pub aside: Option<i64>,
 }
 
 pub fn create(conn: &Connection, group_id: &str, max_turns: u32) -> AppResult<()> {
@@ -360,7 +364,8 @@ pub fn member_rows(conn: &Connection, group_id: &str) -> AppResult<Vec<MemberRow
     let mut stmt = conn.prepare_cached(
         "SELECT m.thread_id, m.handle, t.agent, m.seen_seq, m.turns, m.wake,
                 COALESCE((SELECT MAX(seq) FROM messages g WHERE g.thread_id = m.group_id
-                          AND COALESCE(json_extract(g.meta_json, '$.group.author.threadId'), '') != m.thread_id), 0)
+                          AND COALESCE(json_extract(g.meta_json, '$.group.author.threadId'), '') != m.thread_id), 0),
+                CASE m.rest_reason WHEN 'user' THEN m.rest_until END
          FROM group_members m JOIN threads t ON t.id = m.thread_id WHERE m.group_id = ?1 ORDER BY m.position",
     )?;
     let rows = stmt.query_map([group_id], |r| {
@@ -372,8 +377,19 @@ pub fn member_rows(conn: &Connection, group_id: &str) -> AppResult<Vec<MemberRow
             turns: r.get(4)?,
             wake: r.get(5)?,
             last_other: r.get(6)?,
+            aside: r.get(7)?,
         })
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Participants set aside until a time that has come: `(group, participant)`.
+pub fn rested(conn: &Connection, now: i64) -> AppResult<Vec<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT m.group_id, m.thread_id FROM group_members m JOIN threads g ON g.id = m.group_id
+         WHERE m.rest_reason = 'user' AND m.rest_until > 0 AND m.rest_until <= ?1 AND g.deleted_at IS NULL",
+    )?;
+    let rows = stmt.query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

@@ -24,6 +24,27 @@ export interface NonstopMemberLike {
   rest?: MemberRestLike | null;
 }
 
+export function isResting(rest: MemberRestLike, now: number): boolean {
+  return rest.until === null || rest.until > now || (rest.reason === "user" && rest.until === 0);
+}
+
+/** Skip expired or unknown resets. On equal usage, prefer the sooner reset. */
+export function memberReset(
+  windows: readonly { utilization: number; resetsAt: number | null }[],
+  now: number,
+): number | null {
+  let reset: number | null = null;
+  let highest = -1;
+  for (const { utilization, resetsAt } of windows) {
+    if (resetsAt === null || resetsAt <= now) continue;
+    if (utilization > highest || (utilization === highest && reset !== null && resetsAt < reset)) {
+      highest = utilization;
+      reset = resetsAt;
+    }
+  }
+  return reset;
+}
+
 const ACTIVE: ReadonlySet<ThreadStatus> = new Set([
   "starting",
   "thinking",
@@ -73,7 +94,7 @@ export function computeNonstopBannerStatus(
       activeCount++;
     }
     const rest = m.rest ?? null;
-    if (rest && (rest.until === null || rest.until > now)) {
+    if (rest && isResting(rest, now)) {
       restingCount++;
       if (rest.reason === "quota") {
         quotaRestingCount++;

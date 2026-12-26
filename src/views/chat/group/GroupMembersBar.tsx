@@ -26,6 +26,7 @@ import { GroupQuotas } from "./GroupQuotas";
 import { GroupTasksPanel } from "./GroupTasksPanel";
 import { StartNonstopDialog } from "./StartNonstopDialog";
 import { resumeGroup } from "./groupActions";
+import { DEFAULT_QUOTA_LIMIT_PCT } from "./nonstopMeta";
 
 const WORK_HOURS = [1, 2, 4, 8];
 
@@ -37,6 +38,7 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
   const permissionMode = useLive((s) => s.threads[threadId]?.permissionMode ?? null);
   const device = deviceOfThread(threadId);
   const canNonstopHost = useDevices((s) => device === null || s.capabilities[device]?.groupNonstop === true);
+  const canRest = useDevices((s) => device === null || s.capabilities[device]?.groupRest === true);
   const [addOpen, setAddOpen] = useState(false);
   const [nonstopDialogOpen, setNonstopDialogOpen] = useState(false);
 
@@ -90,7 +92,13 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
             {group.members.map((m, idx) => (
-              <GroupMemberChip key={m.threadId} member={m} threadId={threadId} isLead={idx === 0} />
+              <GroupMemberChip
+                key={m.threadId}
+                member={m}
+                threadId={threadId}
+                isLead={idx === 0}
+                canRest={canRest && group.members.length > 1}
+              />
             ))}
             {canAddMore && (
               <Button
@@ -189,7 +197,11 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
             )}
           </div>
         </div>
-        <GroupQuotas members={group.members} device={device} quotaLimit={nonstop?.quotaLimit ?? null} />
+        <GroupQuotas
+          members={group.members}
+          device={device}
+          quotaLimit={nonstop?.quotaLimit ?? (canRest && until ? DEFAULT_QUOTA_LIMIT_PCT : null)}
+        />
       </div>
 
       {canAddMore && (

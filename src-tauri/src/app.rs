@@ -144,6 +144,7 @@ pub fn run() {
             commands::groups::set_group_turns,
             commands::groups::set_group_work,
             commands::groups::set_group_nonstop,
+            commands::groups::rest_group_member,
             commands::groups::add_group_members,
             commands::groups::get_group_work,
             commands::threads::send_message,

@@ -6,7 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Added
+- Set an AI of a group aside, until its quota resets or until you wake it: it no longer answers messages that aren't for
+  it. Mention it with `@` for a single turn; it rests again afterwards.
+- Continuous work also spares the quotas, like the 24/7 mode: an AI that reaches the limit (95% by default) rests until
+  the reset and the others go on. They know that an `@` still wakes it for one turn. When everyone rests, the work waits
+  for the first reset.
+
+### Changed
+- In a group, the arrow next to a name only shows who a message starts with (`@Name …`), not everyone it mentions.
+- The text of an AI at work looks clearly different from its messages.
+
+### Security
+- Antigravity: refusing a request can no longer select an option that allows it, when the CLI offers no refusal.
+
 ### Fixed
+- Groups: an AI that said everything along the way no longer leaves an empty message at the end of its turn.
+- Back on the window after a while, the open chat is read again, so that no message written meanwhile is missing.
 - Codex quotas are asked to your account, every few minutes and without using tokens: a change of plan (Free to Plus)
   or a reset shows up without waiting for Codex to work again.
 

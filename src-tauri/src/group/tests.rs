@@ -931,6 +931,34 @@ async fn who_used_up_its_quota_rests_and_leaves_its_tasks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn set_aside_until_a_time_then_back_even_after_a_restart() {
+    let b = bench(|_, _, _| Act::Slow("fini".into()));
+    let id = b.create("bonjour").await;
+    b.until(&id, GroupPhase::Done).await;
+    let codex = b.group(&id).await.members[2].thread_id.clone();
+    let (gid, owner) = (id.clone(), codex.clone());
+    b.state.db.call(move |c| groups::add_task(c, &gid, "tests", Some(&owner), &[], None, now_ms())).await.unwrap();
+    b.state.groups.aside(&id, &codex, Some(now_ms() + 3_600_000)).await.unwrap();
+    let state = b.settle(&id, "aside", |g| g.members[2].rest.is_some_and(|r| r.reason == GroupRestReason::User)).await;
+    assert_eq!(state.tasks[0].owner, None, "its task is for the others");
+    // Neuron restarts: still aside.
+    b.state.groups.forgotten(&id).await.unwrap();
+    let before = b.received(AgentKind::Codex).len();
+    b.state.groups.send_user(&id, "et maintenant ?", vec![], None).await.unwrap();
+    b.settle(&id, "the others answer", |g| {
+        g.phase == GroupPhase::Done && b.received(AgentKind::ClaudeCode).iter().any(|t| t.contains("maintenant"))
+    })
+    .await;
+    assert_eq!(b.received(AgentKind::Codex).len(), before);
+    // Its time has come.
+    b.state.groups.aside(&id, &codex, Some(1)).await.unwrap();
+    b.tick();
+    b.settle(&id, "back", |g| g.members[2].rest.is_none()).await;
+    b.state.groups.send_user(&id, "tous ?", vec![], None).await.unwrap();
+    b.settle(&id, "it answers", |_| b.received(AgentKind::Codex).len() > before).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn working_around_the_clock_goes_on_after_a_restart() {
     let dir = std::env::temp_dir().join(format!("neuron-group-{}", uuid::Uuid::new_v4().simple()));
     let hang: Script = Arc::new(|_, _, _| Act::Hang);
@@ -962,4 +990,43 @@ async fn nobody_waits_all_night_for_an_approval() {
     b.settle(&id, "refused", |g| g.members[0].rest.is_some()).await;
     let said = b.posts(&id).await;
     assert!(said.iter().any(|(_, t)| t.starts_with("false") && t.contains("absent")), "{said:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continuous_work_rests_near_the_quota_and_a_colleague_may_still_call() {
+    let b = bench(|agent, text, _| match agent {
+        AgentKind::ClaudeCode if text.contains("appelle") => Act::Slow("@Codex un avis ?".into()),
+        _ => Act::Slow("fini".into()),
+    });
+    let id = b.create("bonjour").await;
+    b.until(&id, GroupPhase::Done).await;
+    b.use_up(AgentKind::Codex, 0.96, 3_600_000).await;
+    let before = b.received(AgentKind::Codex).len();
+    b.state.groups.work_until(&id, Some(now_ms() + 7_200_000)).await.unwrap();
+    b.state.groups.send_user(&id, "appelle", vec![], None).await.unwrap();
+    b.settle(&id, "called", |_| b.received(AgentKind::Codex).len() > before).await;
+    let read = b.received(AgentKind::Codex);
+    assert_eq!(read.len(), before + 1, "one turn, then it rests again");
+    assert!(read[before].contains("Tu es au repos") && read[before].contains("un avis"), "{}", read[before]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continuous_work_waits_for_the_reset_when_everyone_rests() {
+    let b = bench(|_, _, _| Act::Slow("fini".into()));
+    let id = b.create("bonjour").await;
+    b.until(&id, GroupPhase::Done).await;
+    let all = [AgentKind::ClaudeCode, AgentKind::Antigravity, AgentKind::Codex];
+    for agent in all {
+        b.use_up(agent, 0.96, 3_600_000).await;
+    }
+    let count = || all.iter().map(|a| b.received(*a).len()).sum::<usize>();
+    let before = count();
+    b.state.groups.work_until(&id, Some(now_ms() + 7_200_000)).await.unwrap();
+    let quota = |g: &GroupState| g.members.iter().all(|m| m.rest.is_some_and(|r| r.reason == GroupRestReason::Quota));
+    let state = b.settle(&id, "all resting", quota).await;
+    assert_eq!((state.phase, count()), (GroupPhase::Running, before));
+    assert!(state.work_until.is_some(), "still on");
+    b.use_up(AgentKind::Codex, 0.0, 3_600_000).await;
+    b.tick();
+    b.settle(&id, "back", |_| count() > before).await;
 }

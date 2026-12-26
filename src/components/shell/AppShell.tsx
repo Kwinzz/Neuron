@@ -13,6 +13,7 @@ import type { RemoteHost } from "@/bindings/RemoteHost";
 import { useAgentEventBridge } from "@/hooks/useAgentEventBridge";
 import { useHotkey } from "@/hooks/useHotkey";
 import { usePauseWhenHidden } from "@/hooks/usePauseWhenHidden";
+import { useResyncOnReturn } from "@/hooks/useResyncOnReturn";
 import { useRemoteDevices } from "@/hooks/useRemoteDevices";
 import { useUpdates } from "@/hooks/useUpdates";
 import { useCliUpdates } from "@/hooks/useCliUpdates";
@@ -106,6 +107,7 @@ export function AppShell() {
   useCliUpdates();
   useStartupDiagnostics();
   usePauseWhenHidden();
+  useResyncOnReturn();
   useHydrateOpenThread();
   usePrefetchViews();
 

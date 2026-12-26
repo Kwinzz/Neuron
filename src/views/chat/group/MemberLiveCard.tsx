@@ -175,10 +175,13 @@ export const MemberLiveCard = memo(function MemberLiveCard({
         </div>
 
         {showPreview && (
-          <p className="line-clamp-4 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground/85">
-            {preview}
-            {streamingText && <span className="chat-caret" aria-hidden />}
-          </p>
+          <div className="border-l-2 border-border pl-3 text-xs text-muted-foreground">
+            <p className="mb-0.5 font-medium">{t("chat.groupWorkPreview")}</p>
+            <p className="line-clamp-4 leading-relaxed wrap-anywhere whitespace-pre-wrap">
+              {preview}
+              {streamingText && <span className="chat-caret" aria-hidden />}
+            </p>
+          </div>
         )}
 
         {!open &&

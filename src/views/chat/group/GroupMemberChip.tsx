@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Clock, Crown, RotateCcw, Square } from "lucide-react";
+import { Clock, Crown, Moon, RotateCcw, Square, Sun } from "lucide-react";
 import { cn } from "cn";
 import type { GroupMember } from "@/bindings/GroupMember";
 import { EffortPicker } from "@/components/chat/EffortPicker";
@@ -8,7 +8,7 @@ import { AgentLogo } from "@/components/ui/AgentLogo";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useNow } from "@/hooks/useNow";
-import { locale, t } from "@/i18n";
+import { t } from "@/i18n";
 import { deviceOfThread } from "@/lib/deviceRouting";
 import { formatCountdown } from "@/lib/format";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
@@ -18,12 +18,34 @@ import { useChat } from "@/stores/chat";
 import { useLive } from "@/stores/live";
 import { useDeviceProviders } from "@/stores/models";
 import { toast } from "@/stores/toast";
+import { useSubscriptions } from "../chatQuotas";
 import { resumeGroup } from "./groupActions";
+import { isResting, memberReset } from "./nonstopMeta";
+import { restLabel, restTime } from "./restLabel";
 
-function restLabel(reason: string): string {
-  if (reason === "quota") return t("chat.nonstopRestQuota");
-  if (reason === "error") return t("chat.nonstopRestError");
-  return t("chat.nonstopRestIdle");
+/** Only subscribe to quotas while the popover offers timed rest. */
+function RestUntilReset({ member, device, pending, onRest }: {
+  member: GroupMember;
+  device: string | null;
+  pending: boolean;
+  onRest: (until: number) => void;
+}) {
+  const [subscription] = useSubscriptions([member], device);
+  const now = useNow(1000);
+  const reset = memberReset(subscription?.windows ?? [], now);
+  if (reset === null) return null;
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-auto min-h-7 whitespace-normal"
+      disabled={pending}
+      onClick={() => onRest(reset)}
+    >
+      <Clock />
+      {t("chat.groupRestReset", { time: restTime(reset, now) })}
+    </Button>
+  );
 }
 
 /** A participant above the message box: its state at a glance; its model and « stop / retry » behind a click. */
@@ -31,22 +53,38 @@ export const GroupMemberChip = memo(function GroupMemberChip({
   member,
   threadId,
   isLead = false,
+  canRest,
 }: {
   member: GroupMember;
   threadId: string;
   isLead?: boolean;
+  canRest: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
   const device = deviceOfThread(threadId);
   const providers = useDeviceProviders(device);
   const rest = member.rest ?? null;
-  const now = useNow(rest ? 15_000 : 0);
-  const resting = !statusMeta(member.status).active && rest !== null && rest.until > now;
+  const now = useNow(rest?.until ? 15_000 : 0);
   const meta = statusMeta(member.status);
-  const status = resting && rest ? restLabel(rest.reason) : describeStatus(member.status, null);
-  const restCountdown = resting && rest ? formatCountdown(rest.until - now) : null;
-  const restClock =
-    resting && rest ? new Date(rest.until).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : null;
+  const resting = rest !== null && isResting(rest, now) && (!meta.active || rest.reason === "user");
+  const manual = resting && rest?.reason === "user";
+  const status = resting && rest && !meta.active ? restLabel(rest.reason) : describeStatus(member.status, null);
+  const restCountdown = resting && rest?.until ? formatCountdown(rest.until - now) : null;
+  const restClock = resting && rest?.until ? restTime(rest.until, now) : null;
+
+  const setRest = async (until: number | null) => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await ipc.restGroupMember(threadId, member.threadId, until);
+      setOpen(false);
+    } catch (err) {
+      toast({ tone: "danger", title: t("chat.settingNotApplied"), description: ipcErrorMessage(err) });
+    } finally {
+      setPending(false);
+    }
+  };
 
   const change = (model: string | null, effort: string | null) => {
     const group = useLive.getState().threads[threadId];
@@ -88,7 +126,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
               )}
               aria-hidden
             >
-              <Clock className="size-3 shrink-0" />
+              {manual ? <Moon className="size-3 shrink-0" /> : <Clock className="size-3 shrink-0" />}
               {restCountdown && <span className="max-sm:hidden">{restCountdown}</span>}
             </span>
           ) : (
@@ -106,7 +144,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-72 max-w-[calc(100vw-2rem)]">
+      <PopoverContent align="start" side="top" className="max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto">
         <div className="flex min-w-0 items-center gap-2 px-1">
           <AgentLogo agent={member.agent} size={16} className="shrink-0" />
           <span className="truncate font-medium">{member.handle}</span>
@@ -158,18 +196,42 @@ export const GroupMemberChip = memo(function GroupMemberChip({
             onChange={(effort, model) => change(model, effort)}
           />
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setOpen(false);
-            if (meta.active) void useChat.getState().stop(member.threadId);
-            else void resumeGroup(threadId, member.threadId);
-          }}
-        >
-          {meta.active ? <Square className="fill-current" /> : <RotateCcw />}
-          {t(meta.active ? "chat.groupStopOne" : "chat.groupRestartOne", { name: member.handle })}
-        </Button>
+        {(!manual || meta.active) && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => {
+              setOpen(false);
+              if (meta.active) void useChat.getState().stop(member.threadId);
+              else void resumeGroup(threadId, member.threadId);
+            }}
+          >
+            {meta.active ? <Square className="fill-current" /> : <RotateCcw />}
+            <span className="truncate">{t(meta.active ? "chat.groupStopOne" : "chat.groupRestartOne", { name: member.handle })}</span>
+          </Button>
+        )}
+        {canRest && (
+          <div className="flex flex-col gap-1.5 border-t pt-2">
+            {manual ? (
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => void setRest(null)}>
+                <Sun /> {t("chat.groupWake")}
+              </Button>
+            ) : (
+              <>
+                <RestUntilReset member={member} device={device} pending={pending} onRest={setRest} />
+                <Button variant="outline" size="sm" disabled={pending} onClick={() => void setRest(0)}>
+                  <Moon /> {t("chat.groupRestManual")}
+                </Button>
+              </>
+            )}
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              {t(resting && rest?.reason === "quota" ? "chat.groupQuotaRestHelp" : "chat.groupRestHelp", {
+                name: member.handle,
+              })}
+            </p>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

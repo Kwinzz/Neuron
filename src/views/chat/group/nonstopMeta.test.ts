@@ -2,10 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeNonstopBannerStatus,
+  isResting,
+  memberReset,
   needsNonstopPermissionWarning,
   normalizeQuotaPct,
   normalizeQuotaRatio,
 } from "./nonstopMeta.ts";
+
+test("user rest may be indefinite, timed or expired", () => {
+  const rest = { reason: "user", until: 0 };
+  assert.equal(isResting(rest, 100), true);
+  assert.equal(isResting({ reason: "quota", until: 0 }, 100), false);
+  assert.equal(isResting({ ...rest, until: 101 }, 100), true);
+  assert.equal(isResting({ ...rest, until: 100 }, 100), false);
+  assert.deepEqual(computeNonstopBannerStatus(
+    { paused: false, since: 1, goal: "Test", quotaLimit: 95 },
+    [{ status: "idle", rest }, { status: "thinking" }], 100,
+  ), { kind: "working", activeCount: 1, restingCount: 1 });
+});
+
+test("rest targets the most used window with a future reset, earliest on ties", () => {
+  const stale = [{ utilization: 1, resetsAt: 100 }, { utilization: 1, resetsAt: null }];
+  assert.equal(memberReset(stale, 100), null);
+  const windows = [...stale, { utilization: 0.9, resetsAt: 300 }, { utilization: 0.5, resetsAt: 150 }];
+  assert.equal(memberReset(windows, 100), 300);
+  assert.equal(memberReset([...windows, { utilization: 0.9, resetsAt: 200 }], 100), 200);
+});
 
 test("normalizeQuotaRatio and normalizeQuotaPct accept both ratios (0..1) and percentages (80..100)", () => {
   assert.equal(normalizeQuotaRatio(0.95), 0.95);

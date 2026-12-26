@@ -14,6 +14,6 @@ turns: number,
  */
 delivery?: GroupDelivery, 
 /**
- * 24/7 work, and it isn't working right now.
+ * Set aside by the user; or 24/7 work, and it isn't working right now.
  */
 rest?: GroupRest, };

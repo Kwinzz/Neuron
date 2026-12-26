@@ -3,6 +3,6 @@ import type { GroupRestReason } from "./GroupRestReason";
 
 export type GroupRest = { reason: GroupRestReason, 
 /**
- * When it goes back to work (Unix ms).
+ * When it goes back to work (Unix ms; 0, for `user`: when they say so).
  */
 until: number, };

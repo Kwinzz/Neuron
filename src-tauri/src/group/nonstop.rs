@@ -161,6 +161,11 @@ pub fn overrun(windows: &[&LiveWindow], limit: u32) -> bool {
     limit < 1.0 && windows.iter().any(|w| w.utilization >= limit)
 }
 
+/// Nothing left at all: even a colleague's request would fail.
+pub fn spent(windows: &[&LiveWindow]) -> bool {
+    windows.iter().any(|w| w.utilization >= 0.995)
+}
+
 /// `5 h 46 %, semaine 20 %`.
 pub fn describe(windows: &[&LiveWindow]) -> String {
     let name = |w: &str| match w {
@@ -213,6 +218,7 @@ mod tests {
         assert_eq!(quota_rest(&[&short, &week], 50, 0), Some(900));
         let unknown = window("five_hour", 1.0, None, None, &[]);
         assert_eq!(quota_rest(&[&unknown], 100, 5), Some(5 + UNKNOWN_RESET));
+        assert!(!spent(&[&short, &week]) && spent(&[&short, &unknown]));
         assert!(!overrun(&[&short], 95) && overrun(&[&short], 90) && !overrun(&[&unknown], 100));
     }
 

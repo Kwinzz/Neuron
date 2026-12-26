@@ -103,6 +103,9 @@ pub struct RemoteCapabilities {
     /// Whether it can add AIs to a chat and make a group work 24/7.
     #[serde(default)]
     pub group_nonstop: bool,
+    /// Whether a participant of a group can be set aside.
+    #[serde(default)]
+    pub group_rest: bool,
 }
 
 /// Kind of device requesting to pair as a client.
