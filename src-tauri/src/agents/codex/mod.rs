@@ -178,7 +178,8 @@ impl AgentAdapter for CodexAdapter {
 /// Usage of one turn: `turn.completed` carries the running total of the Codex thread, earlier turns included.
 /// A total lower than the one before is a new count.
 fn turn_usage(total: TokenUsage, before: Option<TokenUsage>) -> TokenUsage {
-    let Some(b) = before else { return total };
+    // Unknown baseline on resume: the first report establishes it. Never bill the whole chat again.
+    let Some(b) = before else { return TokenUsage::default() };
     let share = || {
         Some(TokenUsage {
             input: total.input.checked_sub(b.input)?,
@@ -189,6 +190,23 @@ fn turn_usage(total: TokenUsage, before: Option<TokenUsage>) -> TokenUsage {
         })
     };
     share().unwrap_or(total)
+}
+
+fn account(counted: &mut Option<TokenUsage>, total: TokenUsage, review: bool) -> TokenUsage {
+    if review || total == TokenUsage::default() {
+        return total;
+    }
+    turn_usage(total, counted.replace(total))
+}
+
+// A stopped or failed process can have made several calls before it stopped reporting on stdout.
+async fn partial_total(thread: Option<&str>, review: bool, start: i64) -> TokenUsage {
+    let Some(id) = thread.filter(|_| !review).map(str::to_owned) else { return TokenUsage::default() };
+    tokio::task::spawn_blocking(move || limits::read_total_since(&id, Some(start)))
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 /// Runs turns one after another; prompts sent during a turn are queued.
@@ -203,7 +221,7 @@ async fn session_loop(
     // Running total of the thread at the end of the last turn; Codex's own log knows it for a resumed one.
     let mut counted = match thread.clone() {
         Some(id) => tokio::task::spawn_blocking(move || limits::read_thread_total(&id)).await.ok().flatten(),
-        None => None,
+        None => Some(TokenUsage::default()),
     };
     let mut queue: VecDeque<crate::agents::UserTurn> = VecDeque::new();
     let cwd: PathBuf = spec.cwd.clone();
@@ -279,7 +297,12 @@ async fn session_loop(
                             match &event {
                                 // A review runs in its own Codex thread: the conversation keeps resuming the chat's.
                                 AdapterEvent::SessionInit { .. } if is_review => continue,
-                                AdapterEvent::SessionInit { session_ref, .. } => thread = Some(session_ref.clone()),
+                                AdapterEvent::SessionInit { session_ref, .. } => {
+                                    if thread.as_ref() != Some(session_ref) {
+                                        counted = Some(TokenUsage::default());
+                                    }
+                                    thread = Some(session_ref.clone());
+                                }
                                 AdapterEvent::Warning(w) => {
                                     tracing::debug!(thread = %spec.thread_id, "codex: {w}");
                                     continue;
@@ -289,12 +312,12 @@ async fn session_loop(
                             }
                             let event = match event {
                                 AdapterEvent::TurnComplete { usage: total, error, .. } => {
-                                    // A review has its own thread, and a failed turn reports no usage.
-                                    let usage = if is_review || total == TokenUsage::default() {
-                                        total
+                                    let total = if error.is_some() && total == TokenUsage::default() {
+                                        partial_total(thread.as_deref(), is_review, started_at).await
                                     } else {
-                                        turn_usage(total, counted.replace(total))
+                                        total
                                     };
+                                    let usage = account(&mut counted, total, is_review);
                                     AdapterEvent::TurnComplete {
                                         usage,
                                         error,
@@ -342,8 +365,9 @@ async fn session_loop(
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let detail = stderr_tail.lines().rev().find(|l| !l.trim().is_empty()).map(str::trim).unwrap_or("");
+            let total = partial_total(thread.as_deref(), is_review, started_at).await;
             let _ = events.send(AdapterEvent::TurnComplete {
-                usage: TokenUsage::default(),
+                usage: account(&mut counted, total, is_review),
                 duration_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
                 error: Some(if detail.is_empty() {
                     crate::tr!(
@@ -388,9 +412,20 @@ mod tests {
     fn a_turn_counts_only_its_own_tokens() {
         let total = |input, output, cache_read| TokenUsage { input, output, cache_read, ..TokenUsage::default() };
         let first = total(100, 10, 1000);
-        assert_eq!(turn_usage(first, None), first);
+        assert_eq!(turn_usage(first, Some(TokenUsage::default())), first);
         assert_eq!(turn_usage(total(150, 30, 5000), Some(first)), total(50, 20, 4000));
         assert_eq!(turn_usage(total(20, 5, 100), Some(first)), total(20, 5, 100));
+    }
+
+    #[test]
+    fn missing_log_review_and_interrupted_turn_do_not_charge_the_next_turn() {
+        let tokens = |input| TokenUsage { input, ..TokenUsage::default() };
+        let mut counted = None;
+        assert_eq!(account(&mut counted, tokens(900), false), tokens(0));
+        assert_eq!(account(&mut counted, tokens(77), true), tokens(77));
+        assert_eq!(account(&mut counted, tokens(940), false), tokens(40));
+        assert_eq!(account(&mut counted, tokens(0), false), tokens(0));
+        assert_eq!(account(&mut counted, tokens(950), false), tokens(10));
     }
 
     fn spec(mode: &str) -> SessionSpec {

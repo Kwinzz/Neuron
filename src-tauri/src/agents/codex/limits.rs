@@ -104,14 +104,33 @@ fn total_from_log_line(line: &str) -> Option<TokenUsage> {
         return None;
     }
     let value: Value = serde_json::from_str(line).ok()?;
-    let total = value.pointer("/payload/info/total_token_usage").filter(|t| t.is_object())?;
+    if value["type"] != "event_msg" || value["payload"]["type"] != "token_count" {
+        return None;
+    }
+    let total = value.pointer("/payload/info/total_token_usage")?;
+    total.get("input_tokens")?.as_u64()?;
+    total.get("output_tokens")?.as_u64()?;
     Some(super::parser::token_usage(total))
 }
 
 /// Tokens used by a Codex thread since its beginning, if it is known.
 pub fn read_thread_total(thread_id: &str) -> Option<TokenUsage> {
+    read_total_since(thread_id, None)
+}
+
+pub(super) fn read_total_since(thread_id: &str, since: Option<i64>) -> Option<TokenUsage> {
     let file = find_session(&codex_home()?.join("sessions"), thread_id)?;
-    std::fs::read_to_string(file).ok()?.lines().rev().find_map(total_from_log_line)
+    std::fs::read(file).ok()?.rsplit(|b| *b == b'\n').find_map(|line| {
+        let line = std::str::from_utf8(line).ok()?;
+        let total = total_from_log_line(line)?;
+        if let Some(start) = since {
+            let v: Value = serde_json::from_str(line).ok()?;
+            if crate::agents::antigravity::quota::parse_rfc3339(v["timestamp"].as_str()?)? < start {
+                return None;
+            }
+        }
+        Some(total)
+    })
 }
 
 /// Latest rate limits and context usage recorded for a Codex thread.
@@ -211,6 +230,8 @@ mod tests {
         let total = total_from_log_line(line).unwrap();
         assert_eq!((total.input, total.cache_read, total.output), (35949 - 27776, 27776, 444));
         assert!(total_from_log_line(r#"{"payload":{"type":"token_count","info":null}}"#).is_none());
+        assert!(total_from_log_line(&line.replace("input_tokens", "missing")).is_none());
+        assert!(total_from_log_line(&line.replace("event_msg", "other")).is_none());
     }
 
     #[test]

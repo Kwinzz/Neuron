@@ -61,12 +61,63 @@ pub fn apply(conn: &mut Connection) -> AppResult<u32> {
             continue;
         }
         tx.execute_batch(sql)?;
+        #[cfg(feature = "desktop")]
+        if version == 24 {
+            reprice_codex_model_changes(&tx)?;
+        }
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
         tracing::info!(version, name, "applied migration");
     }
 
     current_version(conn)
+}
+
+// 0024 subtracts the old cumulative cost. Across models those totals were priced at different
+// rates, so price the corrected tokens at the new rate. Match turn metadata only when its
+// timestamp, order within that millisecond and token counts agree with the ledger.
+#[cfg(feature = "desktop")]
+fn reprice_codex_model_changes(conn: &Connection) -> AppResult<()> {
+    let mut stmt = conn.prepare(
+        "WITH ledger AS (
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY thread_id, ts ORDER BY id) AS pos
+           FROM token_usage WHERE agent='codex' AND source IS NULL AND thread_id IS NOT NULL
+         ), priced AS (
+           SELECT *, LAG(model) OVER (PARTITION BY thread_id ORDER BY ts, id) AS previous
+           FROM ledger WHERE input_tokens + output_tokens + cache_read_tokens + cache_write_tokens > 0
+         )
+         SELECT id, thread_id, ts, pos, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+         FROM priced WHERE model <> previous",
+    )?;
+    let changes = stmt
+        .query_map([], |r| {
+            let usage: [i64; 4] = [r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?];
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                usage,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, thread, ts, pos, model, counts) in changes {
+        let [input, output, cache_read, cache_write] = counts.map(|n| u64::try_from(n).unwrap_or(0));
+        let usage = crate::agents::events::TokenUsage { input, output, cache_read, cache_write, cost_usd: 0.0 };
+        let Some(cost) = crate::pricing::estimate(&model, &usage) else { continue };
+        conn.execute("UPDATE token_usage SET cost_usd=?1 WHERE id=?2", (cost, id))?;
+        conn.execute(
+            "UPDATE messages SET meta_json=json_set(meta_json,'$.usage.costUsd',?1)
+             WHERE id=(SELECT id FROM messages WHERE thread_id=?2 AND role='turn' AND created_at=?3
+                       ORDER BY seq LIMIT 1 OFFSET ?4)
+               AND json_valid(meta_json)
+               AND json_extract(meta_json,'$.usage.input')=?5 AND json_extract(meta_json,'$.usage.output')=?6
+               AND json_extract(meta_json,'$.usage.cacheRead')=?7 AND json_extract(meta_json,'$.usage.cacheWrite')=?8",
+            (cost, thread, ts, pos - 1, counts[0], counts[1], counts[2], counts[3]),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -107,6 +158,34 @@ mod tests {
         let mut conn = fresh();
         assert_eq!(current_version(&conn).unwrap(), LATEST_VERSION);
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn model_change_at_same_timestamp_uses_new_price_and_keeps_turn_metadata() {
+        let mut c = fresh();
+        c.execute_batch(
+            r#"
+          PRAGMA user_version=23;
+          INSERT INTO threads (id,agent,title,status,created_at,updated_at) VALUES ('t','codex','t','done',0,0);
+          INSERT INTO token_usage (thread_id,agent,model,input_tokens,cost_usd,ts) VALUES
+            ('t','codex','gpt-5.6-terra',1000000,2.0,1), ('t','codex','gpt-6-luna',2000000,0.2,1);
+          INSERT INTO messages (id,thread_id,seq,role,content,meta_json,created_at) VALUES
+            ('z','t',1,'turn','','{"usage":{"input":1000000,"costUsd":2.0}}',1),
+            ('a','t',2,'turn','','{"durationMs":12,"usage":{"input":2000000,"costUsd":0.2}}',1);
+        "#,
+        )
+        .unwrap();
+        apply(&mut c).unwrap();
+        let result: (f64, f64, i64) = c
+            .query_row(
+                "SELECT cost_usd,json_extract(meta_json,'$.usage.costUsd'),json_extract(meta_json,'$.durationMs')
+             FROM token_usage, messages WHERE messages.id='a' AND token_usage.model='gpt-6-luna'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(result, (0.1, 0.1, 12));
     }
 
     #[test]
