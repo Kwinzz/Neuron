@@ -359,13 +359,14 @@ pub async fn refresh(data_dir: &Path, now_ms: i64) -> AppResult<PricingStatus> {
     }
 }
 
-/// Price the past Codex/Antigravity requests still at $0 (models newly priced included). Returns rows updated.
+/// Price unpriced estimates, including imported Claude logs. Native Claude turns keep the CLI's own cost.
 pub fn backfill(conn: &Connection) -> AppResult<usize> {
     let rows: Vec<(i64, Option<String>, TokenUsage)> = {
         let mut stmt = conn.prepare(
             "SELECT rowid, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-             FROM token_usage WHERE cost_usd = 0 AND agent IN ('codex', 'antigravity')
-               AND input_tokens + output_tokens + cache_read_tokens > 0",
+             FROM token_usage WHERE cost_usd = 0
+               AND (agent IN ('codex', 'antigravity') OR (agent = 'claude_code' AND source = 'claude_log'))
+               AND input_tokens + output_tokens + cache_read_tokens + cache_write_tokens > 0",
         )?;
         let mapped = stmt.query_map([], |r| {
             let n = |i: usize| r.get::<_, i64>(i).map(|v| u64::try_from(v).unwrap_or(0));
@@ -379,7 +380,7 @@ pub fn backfill(conn: &Connection) -> AppResult<usize> {
     };
     let mut updated = 0;
     for (rowid, model, usage) in rows {
-        if let Some(cost) = model.as_deref().and_then(|m| estimate(m, &usage)) {
+        if let Some(cost) = model.as_deref().and_then(|m| estimate(m, &usage)).filter(|cost| *cost > 0.0) {
             conn.execute("UPDATE token_usage SET cost_usd = ?1 WHERE rowid = ?2", rusqlite::params![cost, rowid])?;
             updated += 1;
         }
@@ -475,10 +476,25 @@ mod tests {
                         (NULL, 'claude_code', 'claude-opus-5-5', 1000000, 0, 0, 0, 0, 1)",
                 [],
             )?;
-            assert_eq!(backfill(c)?, 1, "only the priced Codex row");
+            c.execute(
+                "INSERT INTO token_usage (agent, source, model, input_tokens, cache_write_tokens, cost_usd, ts)
+                 VALUES ('claude_code', 'claude_log', 'claude-opus-5-5', 1000000, 0, 0, 2),
+                        ('codex', 'codex_log', 'gpt-5.6-terra', 0, 1000000, 0, 3)",
+                [],
+            )?;
+            assert_eq!(backfill(c)?, 3, "priced Codex rows and imported Claude usage");
+            let native: f64 = c.query_row(
+                "SELECT cost_usd FROM token_usage WHERE agent = 'claude_code' AND source IS NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(native, 0.0);
             assert_eq!(backfill(c)?, 0, "already priced");
-            let cost: f64 =
-                c.query_row("SELECT cost_usd FROM token_usage WHERE model = 'gpt-5.6-terra'", [], |r| r.get(0))?;
+            let cost: f64 = c.query_row(
+                "SELECT cost_usd FROM token_usage WHERE source IS NULL AND agent = 'codex' AND cost_usd > 0",
+                [],
+                |r| r.get(0),
+            )?;
             assert!((cost - 2.0).abs() < 1e-9);
             Ok(())
         })

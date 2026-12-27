@@ -137,7 +137,11 @@ fn codex_row(line: &str, state: &mut FileState) -> Option<Row> {
             None
         }
         Some("event_msg") if payload.get("type").and_then(Value::as_str) == Some("token_count") => {
+            // A missing counter or invalid timestamp must not reset or advance the last imported total.
+            let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339)?;
             let total = payload.get("info")?.get("total_token_usage")?;
+            total.get("input_tokens")?.as_u64()?;
+            total.get("output_tokens")?.as_u64()?;
             let prev: Value =
                 state.prev_total.as_deref().and_then(|p| serde_json::from_str(p).ok()).unwrap_or(Value::Null);
             let fields = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens"];
@@ -165,7 +169,7 @@ fn codex_row(line: &str, state: &mut FileState) -> Option<Row> {
                 ),
                 model: state.model.clone(),
                 cwd: state.cwd.clone(),
-                ts: v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339)?,
+                ts,
                 usage,
             })
         }
@@ -250,10 +254,12 @@ fn jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 fn log_files(home: &Path) -> Vec<(Source, PathBuf)> {
+    let root = |var: &str, default: &str| {
+        std::env::var_os(var).filter(|s| !s.is_empty()).map_or_else(|| home.join(default), PathBuf::from)
+    };
+    let (claude, codex) = (root("CLAUDE_CONFIG_DIR", ".claude"), root("CODEX_HOME", ".codex"));
     let mut out = Vec::new();
-    for (source, dir) in
-        [(Source::Claude, home.join(".claude").join("projects")), (Source::Codex, home.join(".codex").join("sessions"))]
-    {
+    for (source, dir) in [(Source::Claude, claude.join("projects")), (Source::Codex, codex.join("sessions"))] {
         let mut files = Vec::new();
         jsonl_files(&dir, 0, &mut files);
         out.extend(files.into_iter().map(|f| (source, f)));
@@ -491,6 +497,28 @@ mod tests {
         // Local commands (`<synthetic>`) carry no tokens; user lines carry no usage.
         assert!(claude_row(r#"{"type":"assistant","timestamp":"2026-11-23T23:23:40Z","message":{"id":"m","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"#).is_none());
         assert!(claude_row(r#"{"type":"user","message":{"content":"usage"}}"#).is_none());
+    }
+
+    #[test]
+    fn codex_ignores_invalid_samples_between_two_models() {
+        let mut state = FileState::default();
+        let sample = |timestamp: &str, total: Value| {
+            serde_json::json!({"timestamp": timestamp, "type":"event_msg",
+                "payload":{"type":"token_count","info":{"total_token_usage":total}}})
+            .to_string()
+        };
+        let ts = "2026-09-15T13:25:11Z";
+        let total = |n: u64| serde_json::json!({"input_tokens":n, "output_tokens":n});
+        codex_row(&sample(ts, total(10)), &mut state).unwrap();
+        let before = state.clone();
+        for invalid in [sample(ts, Value::Null), sample(ts, serde_json::json!({})), sample("bad", total(15))] {
+            assert!(codex_row(&invalid, &mut state).is_none());
+            assert_eq!(state, before);
+        }
+        codex_row(r#"{"type":"turn_context","payload":{"model":"gpt-6-luna"}}"#, &mut state);
+        let next = codex_row(&sample(ts, total(20)), &mut state).unwrap();
+        assert_eq!(next.model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!((next.usage.input, next.usage.output), (10, 10));
     }
 
     #[test]

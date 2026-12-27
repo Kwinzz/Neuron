@@ -165,11 +165,11 @@ pub fn report(conn: &Connection, range: UsageRange, now: i64) -> AppResult<Usage
     {
         let sql = format!(
             "SELECT strftime(?2, u.ts / 1000, 'unixepoch', 'localtime') AS k, u.agent, {SUMS_SQL}
-             FROM usage_effective u WHERE u.ts >= ?1
+             FROM usage_effective u WHERE u.ts BETWEEN ?1 AND ?3
              GROUP BY k, u.agent"
         );
         let mut stmt = conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map(params![since, range.key_format()], |r| {
+        let rows = stmt.query_map(params![since, range.key_format(), now], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, AgentKind>(1)?, UsageSums::from_row(r, 2)?))
         })?;
         for row in rows {
@@ -206,13 +206,13 @@ pub fn report(conn: &Connection, range: UsageRange, now: i64) -> AppResult<Usage
         let sql = format!(
             "SELECT u.project_id, COALESCE(p.name, 'Hors projet'), {SUMS_SQL}
              FROM usage_effective u LEFT JOIN projects p ON p.id = u.project_id
-             WHERE u.ts >= ?1
+             WHERE u.ts BETWEEN ?1 AND ?2
              GROUP BY u.project_id
              ORDER BY SUM(u.input_tokens + u.output_tokens) DESC
              LIMIT 8"
         );
         let mut stmt = conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map([since], |r| {
+        let rows = stmt.query_map([since, now], |r| {
             Ok(ProjectUsage { project_id: r.get(0)?, name: r.get(1)?, sums: UsageSums::from_row(r, 2)? })
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
@@ -227,7 +227,8 @@ pub fn report(conn: &Connection, range: UsageRange, now: i64) -> AppResult<Usage
             params![since, format!("-{period_days} days")],
             |r| r.get(0),
         )?;
-        let prev_until = prev_since + (now - since).max(0);
+        // A clock change can make this period longer than the previous one. Never count today's rows twice.
+        let prev_until = (prev_since + (now - since).max(0)).min(since);
         let sql = format!("SELECT {SUMS_SQL} FROM usage_effective u WHERE u.ts >= ?1 AND u.ts < ?2");
         let mut stmt = conn.prepare_cached(&sql)?;
         stmt.query_row(params![prev_since, prev_until], |r| UsageSums::from_row(r, 0))?
@@ -262,6 +263,8 @@ mod tests {
             ins("codex", None, 50, now)?;
             ins("claude_code", Some("p1"), 1000, now - 3 * DAY_MS)?;
             ins("claude_code", Some("p1"), 7, now - 40 * DAY_MS)?; // outside every range
+            ins("codex", None, 2000, now + 1)?; // clock skew, potentially still in today's bucket
+            ins("codex", None, 3000, now + 2 * DAY_MS)?;
 
             let week = report(conn, UsageRange::Week, now)?;
             assert_eq!(week.buckets.len(), 7);
@@ -272,6 +275,7 @@ mod tests {
             assert_eq!(week.by_agent[0].sums.input, 1100);
             assert_eq!(week.by_project[0].name, "Neuron");
             assert_eq!(week.by_project[1].name, "Hors projet");
+            assert_eq!(week.by_project.iter().map(|p| p.sums.input).sum::<i64>(), week.totals.input);
             let today = week.buckets.last().unwrap();
             assert_eq!(today.by_agent.len(), 2);
 
