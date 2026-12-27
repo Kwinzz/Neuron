@@ -46,9 +46,13 @@ export const MemberWork = memo(function MemberWork({
             )}
           />
           <span className="truncate">
-            {standalone && `${t("chat.groupWorkFinished", { name: author.handle })} · `}
-            {t("chat.groupActions", { n: work.tools })}
-            {work.files > 0 && ` · ${t("chat.groupFiles", { n: work.files })}`}
+            {[
+              standalone ? t("chat.groupWorkFinished", { name: author.handle }) : null,
+              work.tools > 0 ? t("chat.groupActions", { n: work.tools }) : null,
+              work.files > 0 ? t("chat.groupFiles", { n: work.files }) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </button>
       </CollapsibleTrigger>

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Fixed
+- Groups: the quotas of every AI fit in the bar (the last one was cut off), and a reset more than a day away says which
+  day.
+- Groups: an AI woken for one turn shows that it works instead of the moon, and "Rest until the reset" is no longer
+  offered to an AI that already does.
+- Small windows: the names at the top of a group message no longer squeeze each other.
+
 ## [0.4.1] - 2026-12-27
 
 ### Added

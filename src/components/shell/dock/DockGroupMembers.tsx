@@ -6,7 +6,7 @@ import { AgentLogo } from "@/components/ui/AgentLogo";
 import { useNow } from "@/hooks/useNow";
 import { describeStatus, statusMeta, TONE_BG } from "@/lib/status";
 import { useLive } from "@/stores/live";
-import { isResting } from "@/views/chat/group/nonstopMeta";
+import { isVisiblyResting } from "@/views/chat/group/nonstopMeta";
 import { restLabel, restTime } from "@/views/chat/group/restLabel";
 
 /** Dock card of a group chat: one line per agent, what it is doing. */
@@ -26,10 +26,10 @@ function MemberLine({ member }: { member: GroupMember }) {
   const rest = member.rest ?? null;
   const now = useNow(rest?.until ? 30_000 : 0);
   const meta = statusMeta(status);
-  const resting = rest !== null && isResting(rest, now) && (!meta.active || rest.reason === "user");
+  const resting = isVisiblyResting(rest, status, now);
   const manual = resting && rest?.reason === "user";
   let label = describeStatus(status, detail);
-  if (resting && rest && !meta.active) {
+  if (resting && rest) {
     label = restLabel(rest.reason);
     if (rest.until) label += ` · ${restTime(rest.until, now)}`;
   }

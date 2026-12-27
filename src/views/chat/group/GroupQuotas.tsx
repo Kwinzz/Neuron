@@ -8,7 +8,7 @@ import { agentMeta } from "@/lib/agents";
 import { formatPercent } from "@/lib/format";
 import { quotaLabel, quotaShortLabel, quotaTone, useSubscriptions } from "../chatQuotas";
 import { SubscriptionQuota } from "../SubscriptionQuota";
-import { normalizeQuotaRatio } from "./nonstopMeta";
+import { normalizeQuotaRatio, resetFormat } from "./nonstopMeta";
 
 /** How much of each subscription the group uses is gone (two agents on the same subscription share one entry). */
 export const GroupQuotas = memo(function GroupQuotas({
@@ -27,7 +27,7 @@ export const GroupQuotas = memo(function GroupQuotas({
   const dangerAt = limitRatio ?? 0.9;
 
   return (
-    <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
       {subscriptions.map((quota) => (
         <Popover key={quota.key}>
           <PopoverTrigger asChild>
@@ -42,9 +42,10 @@ export const GroupQuotas = memo(function GroupQuotas({
               <AgentLogo agent={quota.agent} size={12} className="shrink-0" />
               {quota.windows.length === 0 && <span>{t("chat.quotaNone")}</span>}
               {quota.windows.slice(0, 2).map((w) => {
+                const now = Date.now();
                 const resetTime =
-                  limitRatio !== null && w.resetsAt != null && w.resetsAt > Date.now()
-                    ? new Date(w.resetsAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+                  limitRatio !== null && w.resetsAt != null && w.resetsAt > now
+                    ? new Date(w.resetsAt).toLocaleString(locale(), resetFormat(w.resetsAt, now))
                     : null;
                 return (
                   <span key={w.window} className="flex items-center gap-1">

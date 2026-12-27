@@ -20,7 +20,7 @@ import { useDeviceProviders } from "@/stores/models";
 import { toast } from "@/stores/toast";
 import { useSubscriptions } from "../chatQuotas";
 import { resumeGroup } from "./groupActions";
-import { isResting, memberReset } from "./nonstopMeta";
+import { isManuallyResting, isSameQuotaReset, isVisiblyResting, memberReset } from "./nonstopMeta";
 import { restLabel, restTime } from "./restLabel";
 
 /** Only subscribe to quotas while the popover offers timed rest. */
@@ -33,7 +33,7 @@ function RestUntilReset({ member, device, pending, onRest }: {
   const [subscription] = useSubscriptions([member], device);
   const now = useNow(1000);
   const reset = memberReset(subscription?.windows ?? [], now);
-  if (reset === null) return null;
+  if (reset === null || isSameQuotaReset(member.rest, reset, now)) return null;
   return (
     <Button
       variant="outline"
@@ -67,11 +67,12 @@ export const GroupMemberChip = memo(function GroupMemberChip({
   const rest = member.rest ?? null;
   const now = useNow(rest?.until ? 15_000 : 0);
   const meta = statusMeta(member.status);
-  const resting = rest !== null && isResting(rest, now) && (!meta.active || rest.reason === "user");
-  const manual = resting && rest?.reason === "user";
-  const status = resting && rest && !meta.active ? restLabel(rest.reason) : describeStatus(member.status, null);
-  const restCountdown = resting && rest?.until ? formatCountdown(rest.until - now) : null;
-  const restClock = resting && rest?.until ? restTime(rest.until, now) : null;
+  const manual = isManuallyResting(rest, now);
+  const visiblyResting = isVisiblyResting(rest, member.status, now);
+  const hasRest = visiblyResting || manual;
+  const status = visiblyResting && rest ? restLabel(rest.reason) : describeStatus(member.status, null);
+  const restCountdown = hasRest && rest?.until && rest.until > now ? formatCountdown(rest.until - now) : null;
+  const restClock = hasRest && rest?.until && rest.until > now ? restTime(rest.until, now) : null;
 
   const setRest = async (until: number | null) => {
     if (pending) return;
@@ -107,7 +108,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
         <button
           type="button"
           title={
-            resting && restCountdown
+            visiblyResting && restCountdown
               ? `${member.handle} · ${status} (${t("chat.nonstopResumeIn", { time: restCountdown })})`
               : `${member.handle} · ${status}`
           }
@@ -118,7 +119,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
         >
           <AgentLogo agent={member.agent} size={13} className="shrink-0" />
           <span className="max-w-28 truncate max-sm:hidden">{member.handle}</span>
-          {resting && rest ? (
+          {visiblyResting && rest ? (
             <span
               className={cn(
                 "inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums",
@@ -155,7 +156,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
           )}
           <span className="ml-auto shrink-0 text-xs text-muted-foreground">{status}</span>
         </div>
-        {resting && rest && restCountdown && (
+        {hasRest && rest && restCountdown && (
           <div
             className={cn(
               "flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs tabular-nums",
@@ -226,7 +227,7 @@ export const GroupMemberChip = memo(function GroupMemberChip({
               </>
             )}
             <p className="text-xs wrap-anywhere text-muted-foreground">
-              {t(resting && rest?.reason === "quota" ? "chat.groupQuotaRestHelp" : "chat.groupRestHelp", {
+              {t(hasRest && rest?.reason === "quota" ? "chat.groupQuotaRestHelp" : "chat.groupRestHelp", {
                 name: member.handle,
               })}
             </p>

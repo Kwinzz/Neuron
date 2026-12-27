@@ -90,7 +90,7 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
       )}
       <div className="@container mb-1.5 flex min-w-0 flex-col rounded-xl border bg-card px-1.5 py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+          <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-0.5">
             {group.members.map((m, idx) => (
               <GroupMemberChip
                 key={m.threadId}

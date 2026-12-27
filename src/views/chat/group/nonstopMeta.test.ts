@@ -2,19 +2,38 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeNonstopBannerStatus,
+  isManuallyResting,
   isResting,
+  isSameQuotaReset,
+  isVisiblyResting,
   memberReset,
   needsNonstopPermissionWarning,
   normalizeQuotaPct,
   normalizeQuotaRatio,
+  resetFormat,
 } from "./nonstopMeta.ts";
 
-test("user rest may be indefinite, timed or expired", () => {
+test("user rest may be indefinite, timed or expired, and woken @ turns show live status while keeping wake control", () => {
   const rest = { reason: "user", until: 0 };
   assert.equal(isResting(rest, 100), true);
   assert.equal(isResting({ reason: "quota", until: 0 }, 100), false);
   assert.equal(isResting({ ...rest, until: 101 }, 100), true);
   assert.equal(isResting({ ...rest, until: 100 }, 100), false);
+
+  // Woken for a single @ turn while manually resting: live status dot on chip/dock, Wake button kept in popover.
+  const timedUser = { reason: "user", until: 500 };
+  assert.equal(isManuallyResting(timedUser, 100), true);
+  assert.equal(isVisiblyResting(timedUser, "running", 100), false);
+  assert.equal(isVisiblyResting(timedUser, "idle", 100), true);
+
+  // Quota rest matching the same reset suppresses the duplicate "Rest until reset" button.
+  const quotaRest = { reason: "quota", until: 1_800_000 };
+  assert.equal(isManuallyResting(quotaRest, 100), false);
+  assert.equal(isSameQuotaReset(quotaRest, 1_800_000, 100), true);
+  assert.equal(isSameQuotaReset(quotaRest, 1_860_000, 100), true);
+  assert.equal(isSameQuotaReset(quotaRest, 3_600_000, 100), false);
+  assert.equal(isSameQuotaReset(timedUser, 500, 100), false);
+
   assert.deepEqual(computeNonstopBannerStatus(
     { paused: false, since: 1, goal: "Test", quotaLimit: 95 },
     [{ status: "idle", rest }, { status: "thinking" }], 100,
@@ -91,4 +110,11 @@ test("computeNonstopBannerStatus distinguishes paused, waiting_quota, and workin
     ),
     { kind: "working", activeCount: 0, restingCount: 0 },
   );
+});
+
+test("a reset more than a day away says which day", () => {
+  const hour = 3_600_000;
+  assert.equal(resetFormat(5 * hour, 0).weekday, undefined);
+  assert.equal(resetFormat(62 * hour, 0).weekday, "short");
+  assert.equal(resetFormat(24 * 20 * hour, 0).month, "short");
 });

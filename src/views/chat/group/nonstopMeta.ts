@@ -28,6 +28,31 @@ export function isResting(rest: MemberRestLike, now: number): boolean {
   return rest.until === null || rest.until > now || (rest.reason === "user" && rest.until === 0);
 }
 
+/** True while an AI has an active manual rest (`reason === "user"`), even during a one-turn `@` wake-up. */
+export function isManuallyResting(rest: MemberRestLike | null | undefined, now: number): boolean {
+  return rest != null && rest.reason === "user" && isResting(rest, now);
+}
+
+/** True when the chip / dock should show a resting badge (moon / clock) instead of the live working status. */
+export function isVisiblyResting(rest: MemberRestLike | null | undefined, status: ThreadStatus, now: number): boolean {
+  return rest != null && !ACTIVE.has(status) && isResting(rest, now);
+}
+
+/** Avoid offering a redundant "Rest until reset" button when already resting on quota until the same reset. */
+export function isSameQuotaReset(rest: MemberRestLike | null | undefined, reset: number, now: number): boolean {
+  if (!rest || rest.reason !== "quota" || rest.until == null || !isResting(rest, now)) return false;
+  return Math.abs(rest.until - reset) < 120_000;
+}
+
+const DAY = 86_400_000;
+
+/** A time alone means within a day; a later reset also says which day. */
+export function resetFormat(at: number, now: number): Intl.DateTimeFormatOptions {
+  const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  if (at - now < DAY) return time;
+  return at - now < 6 * DAY ? { ...time, weekday: "short" } : { ...time, day: "numeric", month: "short" };
+}
+
 /** Skip expired or unknown resets. On equal usage, prefer the sooner reset. */
 export function memberReset(
   windows: readonly { utilization: number; resetsAt: number | null }[],

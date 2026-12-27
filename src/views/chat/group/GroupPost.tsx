@@ -95,22 +95,22 @@ export const GroupPost = memo(function GroupPost({
         <AgentLogo agent={item.author.agent} size={15} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex h-7 min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-semibold text-foreground">{item.author.handle}</span>
+        <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="max-w-full truncate text-sm font-semibold text-foreground">{item.author.handle}</span>
           {isLead && (
             <span className="inline-flex shrink-0 items-center text-muted-foreground" title={t("chat.groupLead")}>
               <Crown className="size-3" aria-hidden />
             </span>
           )}
           {addressees.length > 0 && (
-            <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
               <ArrowRight className="size-3 shrink-0 text-muted-foreground/70" aria-hidden />
               {addressees.map((to) => {
                 const tint = to.agent ? agentMeta(to.agent).color : "var(--live)";
                 return (
                   <span
                     key={to.label}
-                    className="truncate rounded-sm px-1.5 py-0.5 text-[11px] leading-none font-medium"
+                    className="max-w-36 truncate rounded-sm px-1.5 py-0.5 text-[11px] leading-none font-medium"
                     style={{
                       backgroundColor: `color-mix(in oklch, ${tint} 16%, transparent)`,
                       color: `color-mix(in oklch, ${tint} 65%, var(--foreground))`,
