@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-27
+
 ### Fixed
 - Groups: the quotas of every AI fit in the bar (the last one was cut off), and a reset more than a day away says which
   day.
