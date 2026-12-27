@@ -29,6 +29,7 @@ export function KpiCard({ label, value, delta, hint, loading, index }: KpiCardPr
             <CardDescription title={hint}>{label}</CardDescription>
             <CardTitle
               key={value}
+              title={hint}
               className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl animate-in fade-in-0 duration-300"
             >
               {value}

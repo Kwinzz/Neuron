@@ -1,5 +1,6 @@
 import type { AgentKind } from "@/bindings/AgentKind";
 import type { UsageRange } from "@/bindings/UsageRange";
+import { isEstimatedAgent } from "@/components/ui/costDisplay";
 import {
   Table,
   TableBody,
@@ -39,19 +40,39 @@ export function UsageTable({ rows, presentAgents, range, metric }: UsageTablePro
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.key}>
-              <TableCell>{bucketTitle(row.key, range)}</TableCell>
-              {presentAgents.map((agent) => (
-                <TableCell key={agent} className="text-right font-mono tabular-nums">
-                  {format(row[agent])}
+          {rows.map((row) => {
+            const totalEstimated =
+              metric === "cost" &&
+              row.total > 0 &&
+              presentAgents.some((a) => isEstimatedAgent(a) && row[a] > 0);
+            return (
+              <TableRow key={row.key}>
+                <TableCell>{bucketTitle(row.key, range)}</TableCell>
+                {presentAgents.map((agent) => {
+                  const estimated = metric === "cost" && row[agent] > 0 && isEstimatedAgent(agent);
+                  const cellTitle =
+                    metric === "cost"
+                      ? isEstimatedAgent(agent)
+                        ? t("shell.costEstimated")
+                        : agent === "claude_code"
+                          ? t("shell.costReported")
+                          : undefined
+                      : undefined;
+                  return (
+                    <TableCell key={agent} className="text-right font-mono tabular-nums" title={cellTitle}>
+                      {estimated ? `≈ ${format(row[agent])}` : format(row[agent])}
+                    </TableCell>
+                  );
+                })}
+                <TableCell
+                  className="text-right font-mono font-medium tabular-nums"
+                  title={metric === "cost" ? t("home.costHint") : undefined}
+                >
+                  {totalEstimated ? `≈ ${format(row.total)}` : format(row.total)}
                 </TableCell>
-              ))}
-              <TableCell className="text-right font-mono font-medium tabular-nums">
-                {format(row.total)}
-              </TableCell>
-            </TableRow>
-          ))}
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>

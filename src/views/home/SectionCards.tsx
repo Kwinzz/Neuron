@@ -1,4 +1,5 @@
 import type { UsageSums } from "@/bindings/UsageSums";
+import { hasEstimatedUsage } from "@/components/ui/costDisplay";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { t } from "@/i18n";
 import { formatCost, formatTokens } from "@/lib/format";
@@ -19,6 +20,12 @@ export function SectionCards() {
 
   const totals = usage?.totals;
   const prev = usage?.previous;
+  const costEstimated = usage ? hasEstimatedUsage(usage.byAgent) : false;
+  const costValue = totals
+    ? totals.costUsd > 0 && costEstimated
+      ? `≈ ${formatCost(totals.costUsd)}`
+      : formatCost(totals.costUsd)
+    : "—";
 
   return (
     <section className="flex flex-col gap-3" aria-label={t("home.overviewTitle")}>
@@ -65,7 +72,7 @@ export function SectionCards() {
         <KpiCard
           index={2}
           label={t("home.kpiCost")}
-          value={totals ? formatCost(totals.costUsd) : "—"}
+          value={costValue}
           delta={totals && prev ? computeDelta(totals.costUsd, prev.costUsd) : null}
           hint={t("home.kpiCostHint")}
           loading={isLoading}

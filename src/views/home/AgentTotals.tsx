@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import type { AgentKind } from "@/bindings/AgentKind";
+import { isEstimatedAgent } from "@/components/ui/costDisplay";
 import { t } from "@/i18n";
 import { AGENT_ORDER, agentMeta } from "@/lib/agents";
 import { formatPercent } from "@/lib/format";
@@ -23,13 +24,22 @@ export function AgentTotals({ totals, hidden, metric, onToggle }: AgentTotalsPro
       {totals.map(({ agent, value, share }) => {
         const off = hidden.has(agent);
         const last = !off && visibleCount <= 1;
+        const estimated = metric === "cost" && value > 0 && isEstimatedAgent(agent);
+        const costTitle =
+          metric === "cost"
+            ? isEstimatedAgent(agent)
+              ? t("shell.costEstimated")
+              : agent === "claude_code"
+                ? t("shell.costReported")
+                : undefined
+            : undefined;
         return (
           <button
             key={agent}
             type="button"
             aria-pressed={!off}
             disabled={last}
-            title={last ? undefined : off ? t("home.showAgent", { agent: agentMeta(agent).label }) : t("home.hideAgent", { agent: agentMeta(agent).label })}
+            title={last ? costTitle : off ? t("home.showAgent", { agent: agentMeta(agent).label }) : t("home.hideAgent", { agent: agentMeta(agent).label })}
             onClick={() => onToggle(agent)}
             className={cn(
               "flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-[opacity,background-color] duration-150",
@@ -45,8 +55,8 @@ export function AgentTotals({ totals, hidden, metric, onToggle }: AgentTotalsPro
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-xs text-muted-foreground">{agentMeta(agent).label}</span>
               <span className="flex items-baseline gap-1.5">
-                <span className={cn("text-sm font-semibold text-foreground", off && "line-through")}>
-                  {spec.format(value)}
+                <span className={cn("text-sm font-semibold text-foreground", off && "line-through")} title={costTitle}>
+                  {estimated ? `≈ ${spec.format(value)}` : spec.format(value)}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">{formatPercent(share)}</span>
               </span>

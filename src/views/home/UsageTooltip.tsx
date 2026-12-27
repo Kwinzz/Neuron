@@ -1,6 +1,7 @@
 import type { AgentKind } from "@/bindings/AgentKind";
 import type { UsageRange } from "@/bindings/UsageRange";
 import type { ChartConfig } from "@/components/ui/chart";
+import { hasEstimatedAgent, isEstimatedAgent } from "@/components/ui/costDisplay";
 import { t } from "@/i18n";
 import { bucketTitle } from "@/lib/format";
 import { METRICS, type UsageMetric } from "./usageMetric";
@@ -38,14 +39,18 @@ export function UsageTooltip({ byKey, visibleAgents, config, range, metric, acti
                 style={{ backgroundColor: `var(--color-${agent})` }}
                 aria-hidden
               />
-              <span className="font-mono font-medium tabular-nums text-foreground">{spec.format(row[agent])}</span>
+              <span className="font-mono font-medium tabular-nums text-foreground">
+                {metric === "cost" && isEstimatedAgent(agent) ? `≈ ${spec.format(row[agent])}` : spec.format(row[agent])}
+              </span>
               <span className="ml-auto pl-3 text-muted-foreground">{config[agent]?.label ?? agent}</span>
             </div>
           ))}
           {agents.length > 1 && (
             <div className="mt-0.5 flex items-center gap-2 border-t border-border/50 pt-1">
               <span className="w-2.5 shrink-0" aria-hidden />
-              <span className="font-mono font-semibold tabular-nums text-foreground">{spec.format(row.total)}</span>
+              <span className="font-mono font-semibold tabular-nums text-foreground">
+                {metric === "cost" && hasEstimatedAgent(agents) ? `≈ ${spec.format(row.total)}` : spec.format(row.total)}
+              </span>
               <span className="ml-auto pl-3 text-muted-foreground">{t("home.total")}</span>
             </div>
           )}

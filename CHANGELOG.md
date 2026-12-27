@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
   turns are corrected too.
 - Groups: an AI waiting for its quota no longer keeps another one from going on with its own task.
 - Antigravity: the tokens of a `/btw` question count in the cost of the chat.
+- Costs say that they are the equivalent at the API price, not billed with a subscription, and "≈" shows wherever a part is
+  estimated (groups and dashboard included).
+- Dashboard: imported Claude usage of a model whose price was still unknown is priced later; the comparison with the
+  previous period no longer overlaps on a clock change; custom `CLAUDE_CONFIG_DIR` / `CODEX_HOME` folders are read.
 - Groups: the arrow also shows who a message starts with when the name has no `@` ("Gemini, …").
 - Phone: the Back button no longer fails when a menu or dialog is open over a chat; the bar of a group stays on one line.
 - 24/7 mode: a reset that isn't today shows its date.

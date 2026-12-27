@@ -5,6 +5,7 @@ import type { AgentKind } from "@/bindings/AgentKind";
 import type { GroupMember } from "@/bindings/GroupMember";
 import { Button } from "@/components/ui/button";
 import { CostLabel } from "@/components/ui/CostLabel";
+import { describeCost } from "@/components/ui/costDisplay";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDeviceQuotasSync } from "@/hooks/useDeviceQuotasSync";
 import { t } from "@/i18n";
@@ -43,6 +44,7 @@ export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, to
   const used = subscriptions.flatMap((s) => s.windows.map((w) => w.utilization));
   const hottest = used.length > 0 ? Math.max(...used) : null;
   const hot = hottest !== null && hottest >= HOT;
+  const costTitle = t(describeCost(agent, costUsd, tokens, members).tooltipKey);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -71,9 +73,10 @@ export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, to
             size="sm"
             className="gap-1.5 px-2 font-normal text-muted-foreground tabular-nums"
             aria-label={t("chat.usageButton")}
+            title={costTitle}
           >
             <Gauge aria-hidden />
-            <CostLabel agent={agent} costUsd={costUsd} tokens={tokens} />
+            <CostLabel agent={agent} members={members} costUsd={costUsd} tokens={tokens} />
             {hot && (
               <span className={cn("font-mono text-xs", hottest >= 0.9 ? "text-destructive" : "text-warn")}>
                 {formatPercent(hottest)}
@@ -84,7 +87,7 @@ export const HeaderUsage = memo(function HeaderUsage({ agent, model, members, to
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
         {open && (
-          <UsageDetails agent={agent} tokens={tokens} costUsd={costUsd} subscriptions={subscriptions} quotaLimit={quotaLimit} />
+          <UsageDetails agent={agent} members={members} tokens={tokens} costUsd={costUsd} subscriptions={subscriptions} quotaLimit={quotaLimit} />
         )}
       </PopoverContent>
     </Popover>

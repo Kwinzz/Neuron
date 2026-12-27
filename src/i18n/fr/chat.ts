@@ -93,7 +93,7 @@ const chat = {
   usageButton: "Consommation et quotas",
   usageThisChat: "Ce chat",
   usageTokens: "Tokens",
-  usageCost: "Coût",
+  usageCost: "Coût (équiv. API)",
   usageSubscription: "Abonnement {agent}",
   usageResetIn: "Reset dans {time}",
   usageUpdated: "Mis à jour {time}",

@@ -34,7 +34,7 @@ const home = {
   cacheWritten: "Cache écrit",
   // ConsumptionCard
   consumptionTitle: "Consommation",
-  costHint: "Au tarif API : Claude tel que communiqué, Codex et Antigravity estimés depuis les tokens",
+  costHint: "Équivalent au tarif API, non facturé avec un abonnement (Claude tel que communiqué, Codex et Antigravity estimés depuis les tokens).",
   consumptionPeak: "pic {when} ({value})",
   metricAria: "Mesure affichée",
   rangeAria: "Période de consommation",
@@ -103,8 +103,8 @@ const home = {
   kpiInputHint: "Prompts et contexte envoyés (hors cache)",
   kpiOutput: "Tokens sortie",
   kpiOutputHint: "Réponses générées par les agents",
-  kpiCost: "Coût total",
-  kpiCostHint: "Tous fournisseurs, au tarif API : Claude tel que communiqué, Codex et Antigravity estimés depuis les tokens",
+  kpiCost: "Coût (équiv. API)",
+  kpiCostHint: "Tous fournisseurs — équivalent au tarif API, non facturé avec un abonnement (Claude tel que communiqué, Codex et Antigravity estimés depuis les tokens).",
   kpiTotal: "Tokens au total",
   kpiTotalHint: "Tous fournisseurs : entrée, sortie, lectures et écritures de cache",
   // UsageTable / UsageTooltip

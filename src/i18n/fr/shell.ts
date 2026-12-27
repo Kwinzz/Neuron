@@ -193,8 +193,9 @@ const shell = {
   shortcutsMacNote: "Ctrl correspond à ⌘ sur macOS.",
   allSettings: "Tous les paramètres",
   // CostLabel
-  costReported: "Coût au tarif API, communiqué par Claude Code (ton abonnement couvre l'usage réel).",
-  costEstimated: "Estimation au tarif API public du modèle, à partir des tokens (ton abonnement couvre l'usage réel).",
+  costReported: "Équivalent au tarif API (communiqué par Claude Code), non facturé avec un abonnement.",
+  costEstimated: "Équivalent au tarif API (estimé depuis les tokens), non facturé avec un abonnement.",
+  costMixed: "Équivalent au tarif API (en partie estimé depuis les tokens), non facturé avec un abonnement.",
   costUnknown: "Tarif inconnu pour ce modèle : coût non estimé.",
   costGeneric: "CLI générique : pas de comptage de tokens.",
   // useAgentEventBridge (toasts + native notifications)

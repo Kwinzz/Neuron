@@ -194,8 +194,9 @@ const shell: Translation<typeof fr> = {
   shortcutsMacNote: "Ctrl stands for ⌘ on macOS.",
   allSettings: "All settings",
   // CostLabel
-  costReported: "Cost at API price, reported by Claude Code (your subscription covers actual usage).",
-  costEstimated: "Estimate at the model's public API price, from tokens (your subscription covers actual usage).",
+  costReported: "API-equivalent rate (reported by Claude Code), not billed with a subscription.",
+  costEstimated: "API-equivalent rate (estimated from tokens), not billed with a subscription.",
+  costMixed: "API-equivalent rate (partly estimated from tokens), not billed with a subscription.",
   costUnknown: "Unknown price for this model: cost not estimated.",
   costGeneric: "Generic CLI: no token counting.",
   // useAgentEventBridge (toasts + native notifications)

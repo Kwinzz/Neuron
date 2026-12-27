@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { useState } from "react";
 import type { AgentKind } from "@/bindings/AgentKind";
 import { Button } from "@/components/ui/button";
+import { hasEstimatedAgent, isEstimatedAgent } from "@/components/ui/costDisplay";
 import {
   Card,
   CardAction,
@@ -52,12 +53,22 @@ export function ConsumptionCard() {
       return next;
     });
 
+  const visibleEstimated = metric === "cost" && visibleTotal > 0 && hasEstimatedAgent(visibleAgents);
+  const peakEstimated =
+    metric === "cost" &&
+    peak !== null &&
+    peak.total > 0 &&
+    visibleAgents.some((a) => isEstimatedAgent(a) && peak[a] > 0);
+
   const description = usage
     ? [
-        `${spec.format(visibleTotal)}${spec.unit ? ` ${spec.unit}` : ""}`,
+        `${visibleEstimated ? "≈ " : ""}${spec.format(visibleTotal)}${spec.unit ? ` ${spec.unit}` : ""}`,
         RANGE_LABEL[shownRange],
         peak && visibleAgents.length > 0 && rows.length > 1
-          ? t("home.consumptionPeak", { when: bucketTitle(peak.key, shownRange), value: spec.format(peak.total) })
+          ? t("home.consumptionPeak", {
+              when: bucketTitle(peak.key, shownRange),
+              value: `${peakEstimated ? "≈ " : ""}${spec.format(peak.total)}`,
+            })
           : null,
       ]
         .filter(Boolean)

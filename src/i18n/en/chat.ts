@@ -92,7 +92,7 @@ const chat: Translation<typeof fr> = {
   usageButton: "Usage and quotas",
   usageThisChat: "This chat",
   usageTokens: "Tokens",
-  usageCost: "Cost",
+  usageCost: "Cost (API equiv.)",
   usageSubscription: "{agent} subscription",
   usageResetIn: "Resets in {time}",
   usageUpdated: "Updated {time}",

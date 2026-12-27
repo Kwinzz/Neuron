@@ -4,6 +4,7 @@ import { memo, useState } from "react";
 import type { ProviderUsage } from "@/bindings/ProviderUsage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isEstimatedAgent } from "@/components/ui/costDisplay";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { t } from "@/i18n";
 import { agentMeta } from "@/lib/agents";
@@ -35,6 +36,15 @@ export const QuotaRow = memo(function QuotaRow({ usage }: QuotaRowProps) {
   const isAlert = level === "warn" || level === "danger";
   const agent = agentMeta(provider.agent);
   const agentColor = agent.color;
+  const isUsdQuota = provider.unit === "usd";
+  const usdEstimated = isUsdQuota && used > 0 && isEstimatedAgent(provider.agent);
+  const usdTitle = isUsdQuota
+    ? isEstimatedAgent(provider.agent)
+      ? t("shell.costEstimated")
+      : provider.agent === "claude_code"
+        ? t("shell.costReported")
+        : undefined
+    : undefined;
 
   return (
     <div className="py-4 first:pt-0 last:pb-0">
@@ -57,8 +67,8 @@ export const QuotaRow = memo(function QuotaRow({ usage }: QuotaRowProps) {
           })()}
         </div>
 
-        <div className="shrink-0 text-right font-mono text-sm font-medium tabular-nums">
-          {formatQuotaValue(used, provider.unit)}
+        <div className="shrink-0 text-right font-mono text-sm font-medium tabular-nums" title={usdTitle}>
+          {usdEstimated ? `≈ ${formatQuotaValue(used, provider.unit)}` : formatQuotaValue(used, provider.unit)}
           {provider.limitValue != null && (
             <span className="font-normal text-muted-foreground">
               {" "}
