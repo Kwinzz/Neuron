@@ -125,6 +125,13 @@ pub struct RemoteHost {
     /// Path of the live connection (filled by the command layer): through a relay, round-trip time.
     #[serde(default)]
     pub path: Option<crate::remote::node::HostPath>,
+    /// Its usage is added to this device's dashboard.
+    #[serde(default)]
+    pub merge_usage: bool,
+    /// Last copy of its usage, `None` until the first one.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub usage_synced_at: Option<i64>,
 }
 
 fn client_row(r: &Row<'_>) -> rusqlite::Result<RemoteClient> {
@@ -147,6 +154,8 @@ fn host_row(r: &Row<'_>) -> rusqlite::Result<RemoteHost> {
         last_seen: r.get(3)?,
         connected: false,
         path: None,
+        merge_usage: r.get(4)?,
+        usage_synced_at: r.get(5)?,
     })
 }
 
@@ -211,10 +220,36 @@ pub fn upsert_host(conn: &Connection, node_id: &str, name: &str, now: i64) -> Ap
 }
 
 pub fn list_hosts(conn: &Connection) -> AppResult<Vec<RemoteHost>> {
-    let mut stmt =
-        conn.prepare_cached("SELECT node_id, name, created_at, last_seen FROM remote_hosts ORDER BY created_at")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT node_id, name, created_at, last_seen, merge_usage, usage_synced_at FROM remote_hosts ORDER BY created_at",
+    )?;
     let rows = stmt.query_map([], host_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Adds a host's usage to this device's dashboard, or stops (its copy is erased).
+pub fn set_merge_usage(conn: &Connection, node_id: &str, merged: bool) -> AppResult<()> {
+    let changed = conn.execute(
+        "UPDATE remote_hosts SET merge_usage = ?2, usage_synced_at = CASE WHEN ?2 THEN usage_synced_at END
+         WHERE node_id = ?1",
+        params![node_id, merged],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(format!("device {node_id}")));
+    }
+    if !merged {
+        conn.execute("DELETE FROM remote_usage WHERE device_id = ?1", [node_id])?;
+    }
+    Ok(())
+}
+
+/// Last usage copy (`Some(None)` = none yet) of a merged host; `None` when the host is not merged.
+pub fn merged_usage_state(conn: &Connection, node_id: &str) -> AppResult<Option<Option<i64>>> {
+    Ok(conn
+        .query_row("SELECT usage_synced_at FROM remote_hosts WHERE node_id = ?1 AND merge_usage", [node_id], |r| {
+            r.get(0)
+        })
+        .optional()?)
 }
 
 pub fn has_host(conn: &Connection, node_id: &str) -> AppResult<bool> {

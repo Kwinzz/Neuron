@@ -32,4 +32,8 @@ groupNonstop: boolean,
 /**
  * Whether a participant of a group can be set aside.
  */
-groupRest: boolean, };
+groupRest: boolean, 
+/**
+ * Whether it can send its usage to a device that merges it (`usage_slices`).
+ */
+usageExport: boolean, };

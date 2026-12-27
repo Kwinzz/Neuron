@@ -325,6 +325,18 @@ pub async fn remote_forget(state: State<'_, Shared>, node_id: String) -> AppResu
     remote_forget_inner(&state, node_id).await
 }
 
+/// Adds the usage of a paired host to this device's dashboard, or stops. The copy follows in the background.
+#[tauri::command]
+pub async fn remote_set_merge_usage(state: State<'_, Shared>, node_id: String, merged: bool) -> AppResult<()> {
+    let id = node_id.clone();
+    state.db.call(move |c| store::set_merge_usage(c, &id, merged)).await?;
+    if merged {
+        crate::usage_sync::trigger(state.inner(), node_id);
+    }
+    events::emit_local(state.events.as_ref(), crate::usage_import::USAGE_CHANGED_EVENT, &());
+    Ok(())
+}
+
 /// A command run on a paired host (same name and arguments as the local `invoke`); its result as JSON.
 #[tauri::command]
 pub async fn remote_call(

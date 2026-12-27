@@ -479,10 +479,19 @@ impl Backend for AppBackend {
     }
 
     fn host_seen(&self, host: String) {
+        if let Some(state) = self.state() {
+            crate::usage_sync::trigger(&state, host.clone());
+        }
         self.client.host_seen(host);
     }
 
     fn host_event(&self, host: String, event: WireEvent) {
+        // Quotas too: Antigravity turns are in no log, only their quotas are announced.
+        if matches!(event.channel.as_str(), "usage://changed" | "quotas://changed") {
+            if let Some(state) = self.state() {
+                crate::usage_sync::trigger(&state, host.clone());
+            }
+        }
         self.client.host_event(host, event);
     }
 

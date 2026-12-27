@@ -35,6 +35,7 @@ const home = {
   // ConsumptionCard
   consumptionTitle: "Consommation",
   costHint: "Équivalent au tarif API, non facturé avec un abonnement (Claude tel que communiqué, Codex et Antigravity estimés depuis les tokens).",
+  devicesShare: "Consommation par appareil",
   consumptionPeak: "pic {when} ({value})",
   metricAria: "Mesure affichée",
   rangeAria: "Période de consommation",

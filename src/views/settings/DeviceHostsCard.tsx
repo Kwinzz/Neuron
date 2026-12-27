@@ -18,6 +18,7 @@ import { useDevices } from "@/stores/devices";
 import { CardEmpty } from "@/views/project/CardEmpty";
 import { DeviceConfirmDialog } from "./DeviceConfirmDialog";
 import { DeviceStatusBadge } from "./DeviceStatusBadge";
+import { DeviceUsageToggle } from "./DeviceUsageToggle";
 
 const EMPTY_HOSTS: readonly RemoteHost[] = [];
 
@@ -143,6 +144,8 @@ export function DeviceHostsCard({ onAddDevice }: DeviceHostsCardProps) {
                   >
                     {t("settings.devicesForget")}
                   </Button>
+
+                  <DeviceUsageToggle host={host} />
                 </li>
               ))}
             </ul>

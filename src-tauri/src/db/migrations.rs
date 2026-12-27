@@ -30,6 +30,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0022_group_work_until", include_str!("../../migrations/0022_group_work_until.sql")),
     ("0023_group_nonstop", include_str!("../../migrations/0023_group_nonstop.sql")),
     ("0024_codex_turn_usage", include_str!("../../migrations/0024_codex_turn_usage.sql")),
+    ("0025_merged_usage", include_str!("../../migrations/0025_merged_usage.sql")),
 ];
 
 /// Schema version after all embedded migrations are applied.
@@ -144,6 +145,7 @@ mod tests {
         "group_chats",
         "group_members",
         "group_tasks",
+        "remote_usage",
     ];
 
     fn fresh() -> Connection {
@@ -163,7 +165,10 @@ mod tests {
     #[cfg(feature = "desktop")]
     #[test]
     fn model_change_at_same_timestamp_uses_new_price_and_keeps_turn_metadata() {
-        let mut c = fresh();
+        let mut c = Connection::open_in_memory().unwrap();
+        for (_, sql) in &MIGRATIONS[..23] {
+            c.execute_batch(sql).unwrap();
+        }
         c.execute_batch(
             r#"
           PRAGMA user_version=23;
@@ -346,7 +351,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
-        assert_eq!(LATEST_VERSION, 24);
+        assert_eq!(LATEST_VERSION, 25);
 
         let flags: (Option<i64>, Option<i64>, Option<i64>) = conn
             .query_row("SELECT pinned_at, archived_at, deleted_at FROM threads WHERE id = 't1'", [], |r| {

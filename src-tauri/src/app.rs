@@ -246,6 +246,7 @@ pub fn run() {
             commands::remote::remote_host_capabilities,
             commands::remote::remote_revoke,
             commands::remote::remote_forget,
+            commands::remote::remote_set_merge_usage,
             commands::remote::remote_call,
             commands::remote::remote_upload_attachments,
             commands::remote::remote_fetch_attachments,

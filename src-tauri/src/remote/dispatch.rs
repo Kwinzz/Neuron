@@ -39,6 +39,7 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
     let level = match method {
         "dashboard_snapshot"
         | "usage_report"
+        | "usage_slices"
         | "refresh_quotas"
         | "list_projects"
         | "list_threads"
@@ -273,6 +274,10 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         }
         "dashboard_snapshot" => json(dashboard::dashboard_snapshot_inner(state, arg(a, "range")?).await?),
         "usage_report" => json(dashboard::usage_report_inner(state, arg(a, "range")?).await?),
+        "usage_slices" => {
+            let since: i64 = arg(a, "since")?;
+            json(state.db.call(move |c| crate::db::usage::slices(c, since)).await?)
+        }
         "refresh_quotas" => json(dashboard::refresh_quotas_inner(state).await?),
         "update_provider" => json(dashboard::update_provider_inner(state, arg(a, "update")?).await?),
         "list_projects" => json(dashboard::list_projects_inner(state).await?),

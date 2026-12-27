@@ -813,6 +813,8 @@ export const remote = {
   hostCapabilities: (device: string) => invoke<RemoteCapabilities | null>("remote_host_capabilities", { device }),
   /** A device that controls this one loses access right away. */
   revoke: (nodeId: string) => invoke<void>("remote_revoke", { nodeId }),
+  /** Add a paired host's usage to this device's dashboard, or stop. */
+  setMergeUsage: (nodeId: string, merged: boolean) => invoke<void>("remote_set_merge_usage", { nodeId, merged }),
   /** Stop controlling a device. */
   forget: (nodeId: string) => invoke<void>("remote_forget", { nodeId }),
   /**

@@ -46,6 +46,7 @@ interface DevicesState {
   setLevel: (nodeId: string, level: AccessLevel) => Promise<void>;
   revokeGrant: (grantId: string) => Promise<void>;
   revoke: (nodeId: string) => Promise<void>;
+  setMergeUsage: (nodeId: string, merged: boolean) => Promise<void>;
   forget: (nodeId: string) => Promise<void>;
 }
 
@@ -191,6 +192,11 @@ export const useDevices = create<DevicesState>((set, get) => ({
 
   revoke: async (nodeId) => {
     await remote.revoke(nodeId);
+    await get().load();
+  },
+
+  setMergeUsage: async (nodeId, merged) => {
+    await remote.setMergeUsage(nodeId, merged);
     await get().load();
   },
 

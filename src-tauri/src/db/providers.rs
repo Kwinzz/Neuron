@@ -346,9 +346,9 @@ fn usage_with_windows(
     let mut stmt = conn.prepare_cached(
         "SELECT COALESCE(SUM(input_tokens + output_tokens), 0),
                 COALESCE(SUM(cost_usd), 0.0),
-                COUNT(*),
+                COALESCE(SUM(turns), 0),
                 MIN(ts)
-         FROM usage_effective
+         FROM usage_merged
          WHERE agent = ?1 AND ts >= ?2",
     )?;
     let (tokens, cost, turns, oldest): (i64, f64, i64, Option<i64>) =

@@ -36,6 +36,7 @@ const home: Translation<typeof fr> = {
   // ConsumptionCard
   consumptionTitle: "Usage",
   costHint: "API-equivalent rate, not billed with a subscription (Claude as reported, Codex and Antigravity estimated from tokens).",
+  devicesShare: "Usage by device",
   consumptionPeak: "peak {when} ({value})",
   metricAria: "Displayed metric",
   rangeAria: "Usage period",

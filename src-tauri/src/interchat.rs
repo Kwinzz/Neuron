@@ -1754,6 +1754,8 @@ mod tests {
             last_seen: None,
             connected: false,
             path: None,
+            merge_usage: false,
+            usage_synced_at: None,
         }
     }
 

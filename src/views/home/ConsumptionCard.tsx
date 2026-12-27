@@ -18,6 +18,7 @@ import { t } from "@/i18n";
 import { bucketTitle } from "@/lib/format";
 import { useDashboard } from "@/stores/dashboard";
 import { AgentTotals } from "./AgentTotals";
+import { DeviceTotals } from "./DeviceTotals";
 import { RANGE_LABEL } from "./rangeLabel";
 import { UsageBarChart } from "./UsageBarChart";
 import { UsageTable } from "./UsageTable";
@@ -141,8 +142,12 @@ export function ConsumptionCard() {
             className={cn("flex flex-col gap-4 transition-opacity duration-150", refreshing && "opacity-50")}
             aria-busy={refreshing}
           >
-            <div className="px-2 sm:px-0">
+            <div className="flex flex-col gap-3 px-2 sm:px-0">
               <AgentTotals totals={totals} hidden={hidden} metric={metric} onToggle={toggleAgent} />
+              {/* Totals of every agent: left out while some are hidden, they would not add up. */}
+              {usage && usage.byDevice.length > 0 && hidden.size === 0 && (
+                <DeviceTotals devices={usage.byDevice} metric={metric} />
+              )}
             </div>
             <div key={tableMode ? "table" : "chart"} className="animate-in fade-in-0 duration-200">
               {tableMode ? (

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Added
+- Usage of several devices in one place: Settings > Devices > "Add its usage to this PC's", for each paired device.
+  Home then counts its tokens and costs too, even while it is off, with the share of each device. Both devices need
+  this version.
+
 ## [0.4.2] - 2026-12-27
 
 ### Fixed

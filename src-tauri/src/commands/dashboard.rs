@@ -70,6 +70,7 @@ pub async fn dashboard_snapshot(state: State<'_, Shared>, range: Option<UsageRan
 
 pub(crate) async fn refresh_quotas_inner(state: &Shared) -> AppResult<()> {
     crate::usage_import::trigger(state);
+    crate::usage_sync::trigger_all(state).await;
     tauri::async_runtime::spawn(crate::agents::antigravity::quota::refresh(
         state.db.clone(),
         Arc::clone(&state.events),

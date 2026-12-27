@@ -56,6 +56,8 @@ pub mod update;
 #[cfg(feature = "desktop")]
 pub mod usage_import;
 #[cfg(feature = "desktop")]
+pub mod usage_sync;
+#[cfg(feature = "desktop")]
 pub mod webkit;
 
 #[cfg(feature = "desktop")]

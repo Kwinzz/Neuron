@@ -257,7 +257,7 @@ const shell = {
   paletteSettingsContextKeywords:
     "paramètres contexte injecté mémoire git fichiers récents context.md entre chats inter-chat settings injected context memory",
   paletteSettingsDevicesKeywords:
-    "paramètres appareils distant réseau appairer code invitation iroh settings devices remote pair",
+    "paramètres appareils distant réseau appairer code invitation iroh consommation fusionner tokens usage merge settings devices remote pair",
   paletteSettingsNotificationsKeywords:
     "paramètres notifications alertes système autorisation demande rapide raccourci global raccourcis clavier touches settings alerts quick launcher keyboard shortcuts hotkeys",
   paletteSettingsUpdatesKeywords:

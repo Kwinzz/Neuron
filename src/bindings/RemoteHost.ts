@@ -12,4 +12,12 @@ connected: boolean,
 /**
  * Path of the live connection (filled by the command layer): through a relay, round-trip time.
  */
-path: HostPath | null, };
+path: HostPath | null, 
+/**
+ * Its usage is added to this device's dashboard.
+ */
+mergeUsage: boolean, 
+/**
+ * Last copy of its usage, `None` until the first one.
+ */
+usageSyncedAt: number | null, };
