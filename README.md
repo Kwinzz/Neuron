@@ -1,22 +1,36 @@
 # Neuron
 
-Desktop app that drives your command-line AI agents — **Claude Code**, **Codex**, **Antigravity (`agy`)** and custom CLIs — from a single interface: parallel chats, shared memory, quotas & costs, notifications, quick prompt, and multi-device control.
+Desktop app that drives your command-line AI agents — **Claude Code**, **Codex**, **Antigravity (`agy`)** and custom CLIs — from a single interface: parallel chats, group chats where they work together, a 24/7 mode, shared memory, quotas & costs, notifications, quick prompt, and multi-device control.
 
 Neuron contains no AI of its own: it runs the CLIs installed on your devices, using your own subscriptions.
 
 ![Neuron — quick tour: start a chat, inline diffs, command palette, shared memory, project context and quotas (example data)](docs/demo.gif)
 
-**Jump to:** [Features](#features) · [Install](#install) · [AI agents](#first-launch-ai-agents) · [Other devices & servers](#other-devices--headless-servers) · [CLI reference](#cli-reference) · [Data & development](#data-privacy--development)
+**Jump to:** [New in 0.4](#new-in-04) · [Features](#features) · [Install](#install) · [AI agents](#first-launch-ai-agents) · [Other devices & servers](#other-devices--headless-servers) · [CLI reference](#cli-reference) · [Data & development](#data-privacy--development)
+
+---
+
+## New in 0.4
+
+- **Add AIs to a conversation under way**, up to four: an ordinary chat becomes a group and keeps its conversation.
+- **24/7 mode**: give one to four AIs a goal and they keep going until you pause or stop them. An AI that reaches its quota limit rests until the reset while the others take over its tasks, and the work resumes when Neuron restarts.
+- **Quota-aware groups**: the AIs see everyone's quotas and hand the big tasks to the one with the most left. Set one aside yourself, and wake it for a single turn with `@`.
+- **`/btw <question>`** in Claude Code and Antigravity chats: ask a side question without interrupting the agent.
+- **Usage of all your devices in one place**: Home can add the tokens and costs of your paired devices, with the share of each.
+
+Every change is in the [changelog](CHANGELOG.md).
 
 ---
 
 ## Features
 
-- **Multi-agent chats**: Claude Code, Codex, Antigravity and custom CLIs — streaming, code blocks, inline file diffs, approval requests, questions, Plan mode with plan approval, live task list, model & reasoning level picker. Chats get an automatic title and can be pinned, archived and searched (full text).
+- **Multi-agent chats**: Claude Code, Codex, Antigravity and custom CLIs — streaming, code blocks, inline file diffs, approval requests, questions, Plan mode with plan approval, live task list, model & reasoning level picker, side questions with `/btw` (Claude Code, Antigravity). Chats get an automatic title and can be pinned, archived and searched (full text).
+- **Group chats**: 2 to 4 AIs (Claude Code, Codex, Antigravity) in one conversation. They answer each other, split the work with shared tasks and reserved files, and you address one with `@Name`. Put one in charge of the others, set a turn limit, or let them work continuously until a time you choose — on this PC or a paired one.
+- **24/7 mode**: one to four AIs work towards a goal by themselves, within the quota limit you set.
 - **Parallel agents & sub-agents**: every chat runs in the background, tracked live in **Live threads** with a mini-terminal per sub-agent. Agents can read other chats and hand work to one another (`neuron_chats`), even on another paired device.
 - **Projects & shared memory**: one folder = one project (`.neuron/context.md` editor, git status, recent files), plus global memory shared across all agents via built-in MCP (importable from claude.ai, ChatGPT, Gemini or `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, editable in `~/.neuron/memory.md`).
 - **Extensions**: MCP servers, skills and plugins of the three CLIs in one view, with a plugin store covering Claude Code, Codex and Antigravity (official & partner catalogs).
-- **Quotas & costs**: 5-hour / weekly subscription windows, token counts and estimated costs per agent and project — usage made outside Neuron (Claude Code and Codex logs) is counted too.
+- **Quotas & costs**: 5-hour / weekly subscription windows, token counts and estimated costs per agent and project — usage made outside Neuron (Claude Code and Codex logs) is counted too, and paired devices can be added. Costs are the equivalent at the API price, not what a subscription bills you.
 - **Desktop workflow**: global quick prompt, end-of-turn notifications, system tray, launch at login, one-click updates for Neuron and the agent CLIs, *Default* or *Liquid glass* theme, English & French UI (**Settings → General → Language**).
 - **Multi-device & cross-device workspaces**: pair PCs or headless Linux servers with a 6-digit code (LAN or internet). Drive agents remotely, or run **Claude Code**, **Codex** or **Antigravity** on one paired PC while its file & terminal tools operate on another.
 
@@ -144,6 +158,7 @@ neuron remote code                # prints a 6-digit code + invitation to enter 
 On your PC: **Settings → Devices → Computers I control → Connect a computer**, pick the machine on your network (or switch to **Remote (invitation)** after enabling *Reachable outside the local network*), then sign in to your CLIs on the server once.
 
 - **Cross-device workspaces** (AI on your PC, files/shell on this server): enable remote file tools on the target machine with `neuron remote tools on` (add `--shell` to also allow remote shell commands — off by default; add `--scope full` for access outside Neuron projects), and give the PC `full` access (`neuron remote level <device> full`).
+- **Usage in one place**: turn on **Settings → Devices → Add its usage to this PC's** for a paired device to count its tokens and costs in Home, even while it is off (both devices need 0.4.3 or later).
 - **Firewall**: allow UDP port `47831` (`ufw allow 47831/udp`) for direct connections.
 
 ### Phone app (Android, preview)
@@ -234,6 +249,8 @@ Stack: Tauri 2 (Rust, SQLite) + React 19 / TypeScript / Tailwind CSS 4. UI strin
 - [Roadmap](ROADMAP.md) — what is planned and known limitations
 - [Security policy](SECURITY.md) — threat model summary and how to report vulnerabilities
 - [Code of Conduct](CODE_OF_CONDUCT.md) — community standards
+
+If Neuron is useful to you, a star helps other people find it.
 
 ## License
 
