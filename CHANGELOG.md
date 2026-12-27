@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - Messages that arrive while the window is hidden or in the tray no longer stay invisible.
 - Back on the window after a while, every chat is read again when you open it, not only the one on screen.
 - Small windows: the model picker of the prompt bar becomes an icon instead of showing half a letter.
+- Long chats: a missed message recovered on return no longer shifts what you were reading.
 - `/btw`: Neuron's hidden summary line no longer shows in the answer.
 
 ## [0.4.1] - 2026-12-27

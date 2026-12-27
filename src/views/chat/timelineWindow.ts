@@ -23,6 +23,22 @@ export function computeWindowStart(items: readonly ChatItem[], visibleCount: num
   return raw;
 }
 
+export function windowAt(items: readonly ChatItem[], start: number) {
+  return { start, firstId: items[start]?.id };
+}
+
+type TimelineWindow = ReturnType<typeof windowAt>;
+
+export function reconcileWindow(items: readonly ChatItem[], previous: TimelineWindow | null): TimelineWindow | null {
+  if (!items.length) return null;
+  if (!previous) return windowAt(items, computeWindowStart(items, TIMELINE_WINDOW_INITIAL));
+  // Appends and streaming updates keep the index stable. Only scan after a change at the boundary.
+  if (previous.start === 0 || items[previous.start]?.id === previous.firstId) return previous;
+  const index = items.findIndex((item) => item.id === previous.firstId);
+  const fallback = () => Math.min(previous.start, computeWindowStart(items, TIMELINE_WINDOW_INITIAL));
+  return windowAt(items, index < 0 ? fallback() : index);
+}
+
 /**
  * Returns the set of tool item ids whose `FileEditBlock` diffs should start expanded:
  * every edit in the latest turn (after the last `user` message) plus at least the last

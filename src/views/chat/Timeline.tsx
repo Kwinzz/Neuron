@@ -24,10 +24,11 @@ import { baseToolName, isPlanToolName, toolCategory } from "./toolMeta";
 import { MarkdownFileCard } from "./MarkdownFileCard";
 import { baseName, documentText, isDocument, isPlanName } from "./planDocs";
 import {
-  TIMELINE_WINDOW_INITIAL,
   TIMELINE_WINDOW_STEP,
   computeDefaultOpenDiffIds,
   computeWindowStart,
+  reconcileWindow,
+  windowAt,
 } from "./timelineWindow";
 import { TurnMarker } from "./TurnMarker";
 import { UserMessage } from "./UserMessage";
@@ -264,15 +265,11 @@ export const Timeline = memo(function Timeline({
   }
 
   const scrollRoot = useScrollRoot();
-  // Keep `windowStart` anchored as new live items append so neither streaming nor reading history jumps.
-  const [windowStart, setWindowStart] = useState(() => computeWindowStart(items, TIMELINE_WINDOW_INITIAL));
-  const initializedWindowRef = useRef(items.length > 0);
-  if (!initializedWindowRef.current && items.length > 0) {
-    initializedWindowRef.current = true;
-    const start = computeWindowStart(items, TIMELINE_WINDOW_INITIAL);
-    if (start !== windowStart) setWindowStart(start);
-  }
-  const effectiveStart = Math.min(windowStart, items.length);
+  // Resolve the boundary before slicing so a history refresh never paints the wrong first row.
+  const [windowState, setWindowState] = useState(() => reconcileWindow(items, null));
+  const currentWindow = reconcileWindow(items, windowState);
+  if (currentWindow !== windowState) setWindowState(currentWindow);
+  const effectiveStart = currentWindow?.start ?? 0;
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const effectiveStartRef = useRef(effectiveStart);
@@ -366,11 +363,11 @@ export const Timeline = memo(function Timeline({
         scrollRoot.dataset.timelinePrepending = "1";
       }
       const list = itemsRef.current;
-      setWindowStart((prev) => {
-        const clamped = Math.min(prev, list.length);
+      setWindowState((prev) => {
+        const clamped = Math.min(prev?.start ?? 0, list.length);
         const targetVisible = list.length - clamped + step;
         const next = computeWindowStart(list, targetVisible);
-        return Math.min(next, Math.max(0, clamped - 1));
+        return windowAt(list, Math.min(next, Math.max(0, clamped - 1)));
       });
     },
     [scrollRoot],
@@ -432,7 +429,7 @@ export const Timeline = memo(function Timeline({
       const idx = items.findIndex((it) => it.id === toolId);
       if (idx >= 0 && idx < effectiveStart) {
         pendingJumpRef.current = toolId;
-        setWindowStart(computeWindowStart(items, items.length - idx + TIMELINE_WINDOW_STEP));
+        setWindowState(windowAt(items, computeWindowStart(items, items.length - idx + TIMELINE_WINDOW_STEP)));
         setExpandedTool((prev) => ({ id: toolId, seq: (prev?.seq ?? 0) + 1 }));
       }
     },

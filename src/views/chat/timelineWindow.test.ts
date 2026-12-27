@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChatItem } from "../../bindings/ChatItem.ts";
-import { computeDefaultOpenDiffIds, computeWindowStart } from "./timelineWindow.ts";
+import { mergeRefreshedHistory } from "../../stores/chatTimeline.ts";
+import { computeDefaultOpenDiffIds, computeWindowStart, reconcileWindow, windowAt } from "./timelineWindow.ts";
 
 function userItem(id: string): ChatItem {
   return { kind: "user", id, text: id, ts: 1, attachments: [], from: null };
@@ -25,6 +26,26 @@ function editToolItem(id: string): ChatItem {
     changes: [{ path: `src/${id}.ts`, kind: "update", added: 1, removed: 0, diff: "+a", truncated: false, content: null }],
   };
 }
+
+test("a recovered message before the window keeps the same first rendered item even with a new reply", () => {
+  const before = Array.from({ length: 80 }, (_, i) => textItem(String(i)));
+  const initial = reconcileWindow(before, null);
+  const history = [...before.slice(0, 10), userItem("missed"), ...before.slice(10), textItem("reply")];
+  const merged = mergeRefreshedHistory(history, before, [], before, String);
+  const updated = reconcileWindow(merged, initial);
+  assert.equal(merged[updated!.start]?.id, "40");
+  assert.equal(updated?.start, 41);
+});
+
+test("unchanged history and live appends preserve an expanded window", () => {
+  const before = Array.from({ length: 80 }, (_, i) => textItem(String(i)));
+  const expanded = windowAt(before, 24);
+  const merged = mergeRefreshedHistory(before.slice(), before, [], before, String);
+  assert.equal(reconcileWindow(merged, expanded), expanded);
+  assert.equal(reconcileWindow([...merged, textItem("reply")], expanded), expanded);
+  assert.equal(reconcileWindow([userItem("older"), ...merged], windowAt(before, 0))?.start, 0);
+  assert.equal(reconcileWindow([userItem("replacement")], expanded)?.start, 0);
+});
 
 test("computeWindowStart returns 0 when items fit inside the window", () => {
   const items = [userItem("u1"), textItem("t1"), userItem("u2"), textItem("t2")];
