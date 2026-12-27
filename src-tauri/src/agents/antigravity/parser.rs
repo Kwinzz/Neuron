@@ -615,20 +615,23 @@ impl AcpParser {
             if err_msg.is_some() || cancelled { SubagentStatus::Failed } else { SubagentStatus::Completed };
         out.extend(self.end_subagents(sub_status));
 
-        // ACP `usage.outputTokens` already includes `thoughtTokens` (`inputTokens + outputTokens = totalTokens`).
-        let usage = result
-            .and_then(|r| r.get("usage"))
-            .map(|u_| TokenUsage {
-                input: u(u_, "inputTokens"),
-                output: u(u_, "outputTokens"),
-                cache_read: u(u_, "cachedReadTokens"),
-                cache_write: u(u_, "cachedWriteTokens"),
-                cost_usd: 0.0,
-            })
-            .unwrap_or_default();
+        let usage = prompt_usage(result);
 
         out.push(AdapterEvent::TurnComplete { usage, duration_ms, error: err_msg });
         out
+    }
+}
+
+/// Tokens of a `session/prompt` result. `outputTokens` already includes `thoughtTokens`
+/// (`inputTokens + outputTokens = totalTokens`).
+pub fn prompt_usage(result: Option<&Value>) -> TokenUsage {
+    let Some(v) = result.and_then(|r| r.get("usage")) else { return TokenUsage::default() };
+    TokenUsage {
+        input: u(v, "inputTokens"),
+        output: u(v, "outputTokens"),
+        cache_read: u(v, "cachedReadTokens"),
+        cache_write: u(v, "cachedWriteTokens"),
+        cost_usd: 0.0,
     }
 }
 

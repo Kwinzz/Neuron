@@ -217,6 +217,8 @@ pub enum AdapterEvent {
     SideAnswer {
         request_id: String,
         answer: Result<String, String>,
+        /// What it used, when no log of the CLI tells it.
+        usage: TokenUsage,
     },
     /// `parent_id`: set for calls made by a sub-agent (id of the call that launched it).
     ToolCallStart {

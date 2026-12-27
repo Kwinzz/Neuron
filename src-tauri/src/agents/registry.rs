@@ -2549,7 +2549,18 @@ impl AgentRegistry {
                         },
                     );
                 }
-                AdapterEvent::SideAnswer { request_id, answer } => {
+                AdapterEvent::SideAnswer { request_id, answer, mut usage } => {
+                    // Not a turn: counted without an end-of-turn marker.
+                    if usage.total() > 0 {
+                        if let Some(cost) = model.as_deref().and_then(|m| crate::pricing::estimate(m, &usage)) {
+                            usage.cost_usd = cost;
+                        }
+                        cumulative.add(&usage);
+                        let (tid, project, m, agent) = (id.clone(), rt.project_id.clone(), model.clone(), rt.agent);
+                        persist!(move |c| {
+                            record_usage(c, &tid, project.as_deref(), agent, m.as_deref(), &usage, now_ms())
+                        });
+                    }
                     let waiting = self.lock().get_mut(&id).and_then(|s| s.side_questions.remove(&request_id));
                     if let Some(tx) = waiting {
                         // Agents end it with Neuron's hidden line, like any answer: nobody hides it here.
@@ -2973,9 +2984,19 @@ mod tests {
         let Some(SessionCommand::SideQuestion { request_id, question, history }) = sent else { panic!("{sent:?}") };
         assert_eq!((question.as_str(), history.len()), ("why \"x\"?", 0));
         // An answer nobody waits for is ignored.
-        ev_tx.send(AdapterEvent::SideAnswer { request_id: "other".into(), answer: Err("no".into()) }).unwrap();
         ev_tx
-            .send(AdapterEvent::SideAnswer { request_id, answer: Ok("because\n\n<!-- neuron: ok | dit -->".into()) })
+            .send(AdapterEvent::SideAnswer {
+                request_id: "other".into(),
+                answer: Err("no".into()),
+                usage: TokenUsage::default(),
+            })
+            .unwrap();
+        ev_tx
+            .send(AdapterEvent::SideAnswer {
+                request_id,
+                answer: Ok("because\n\n<!-- neuron: ok | dit -->".into()),
+                usage: TokenUsage { input: 40, output: 2, ..TokenUsage::default() },
+            })
             .unwrap();
         let shown = |kind: &'static str| {
             let collector = Arc::clone(&collector);
@@ -2992,6 +3013,11 @@ mod tests {
         };
         let output = shown("CommandOutput").await.unwrap();
         assert_eq!((&output["event"]["name"], &output["event"]["text"]), (&json!("btw"), &json!("because")));
+
+        // Its tokens count for the chat, without an end-of-turn marker.
+        let used = state.db.call(|c| chat::thread_usage(c, "t1")).await.unwrap();
+        assert_eq!((used.input, used.output), (40, 2));
+        assert!(!collector.0.lock().unwrap().iter().any(|e| e["event"]["kind"] == "TokenUsageUpdate"));
 
         // The next one carries the first; the process dies before answering: an error, not a lost question.
         registry.send_prompt(&state, "t1", "/btw and then?", Vec::new(), None).await.unwrap();

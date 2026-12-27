@@ -235,7 +235,7 @@ fn side_answer(v: &Value) -> Option<AdapterEvent> {
     } else {
         Ok(response.pointer("/response/response")?.as_str()?.to_string())
     };
-    Some(AdapterEvent::SideAnswer { request_id, answer })
+    Some(AdapterEvent::SideAnswer { request_id, answer, usage: TokenUsage::default() })
 }
 
 impl ClaudeParser {
@@ -1242,7 +1242,7 @@ mod tests {
         let mut p = ClaudeParser::new();
         let ok = r#"{"type":"control_response","response":{"subtype":"success","request_id":"q1","response":{"response":"CORBEAU","synthetic":false}}}"#;
         assert!(matches!(p.feed(ok).as_slice(),
-            [AdapterEvent::SideAnswer { request_id, answer: Ok(t) }] if request_id == "q1" && t == "CORBEAU"));
+            [AdapterEvent::SideAnswer { request_id, answer: Ok(t), .. }] if request_id == "q1" && t == "CORBEAU"));
         let err = r#"{"type":"control_response","response":{"subtype":"error","request_id":"q2","error":"nope"}}"#;
         assert!(matches!(p.feed(err).as_slice(), [AdapterEvent::SideAnswer { answer: Err(e), .. }] if e == "nope"));
         let mode = r#"{"type":"control_response","response":{"subtype":"success","request_id":"m","response":{"mode":"plan"}}}"#;

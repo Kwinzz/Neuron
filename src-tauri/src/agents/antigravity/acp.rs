@@ -971,7 +971,11 @@ fn spawn_side_question(
         )
         .await;
         if !*cancel_rx.borrow() {
-            let _ = ev_tx.send(AdapterEvent::SideAnswer { request_id, answer });
+            let (answer, usage) = match answer {
+                Ok((text, usage)) => (Ok(text), usage),
+                Err(message) => (Err(message), TokenUsage::default()),
+            };
+            let _ = ev_tx.send(AdapterEvent::SideAnswer { request_id, answer, usage });
         }
     });
 }
@@ -987,7 +991,7 @@ async fn run_side_question(
     question: &str,
     history: &[SideExchange],
     cancel_rx: &mut watch::Receiver<bool>,
-) -> Result<String, String> {
+) -> Result<(String, TokenUsage), String> {
     let args = acp_args(spec);
     let mut cmd = command(binary, &args, &spec.cwd);
     cmd.kill_on_drop(true);
@@ -1161,7 +1165,7 @@ async fn side_question_session(
     question: &str,
     history: &[SideExchange],
     fork_sid: &mut Option<String>,
-) -> Result<String, String> {
+) -> Result<(String, TokenUsage), String> {
     let stopped = || {
         crate::tr!(
             "Antigravity (`agy acp`) s'est arrêté avant de répondre à /btw.",
@@ -1333,7 +1337,7 @@ async fn side_question_session(
                 if let Some(err) = error {
                     return Err(format_rpc_error(err));
                 }
-                return Ok(answer.trim().to_string());
+                return Ok((answer.trim().to_string(), super::parser::prompt_usage(result)));
             }
             _ => {}
         }

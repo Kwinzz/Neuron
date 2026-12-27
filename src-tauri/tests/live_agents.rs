@@ -83,7 +83,7 @@ async fn claude_side_question_during_a_turn() {
                 let side = SessionCommand::SideQuestion { request_id: "s1".into(), question, history: Vec::new() };
                 handle.commands.send(side).unwrap();
             }
-            AdapterEvent::SideAnswer { request_id, answer: a } if request_id == "s1" => answer = Some(a),
+            AdapterEvent::SideAnswer { request_id, answer: a, .. } if request_id == "s1" => answer = Some(a),
             AdapterEvent::TurnComplete { error, .. } => {
                 assert!(error.is_none(), "turn error: {error:?}");
                 assert!(answer.is_some(), "answered during the turn");
