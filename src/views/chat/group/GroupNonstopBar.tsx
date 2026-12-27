@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/useNow";
-import { locale, t } from "@/i18n";
+import { t } from "@/i18n";
 import { formatCountdown, formatElapsed } from "@/lib/format";
 import { ipc, ipcErrorMessage } from "@/lib/ipc";
 import { permissionLabel } from "@/lib/models";
@@ -26,6 +26,7 @@ import {
   type NonstopLike,
   QUOTA_LIMIT_CHOICES,
 } from "./nonstopMeta";
+import { restTime } from "./restLabel";
 
 interface GroupNonstopBarProps {
   threadId: string;
@@ -130,9 +131,7 @@ export const GroupNonstopBar = memo(function GroupNonstopBar({
   };
 
   const quotaUntilClock =
-    status.kind === "waiting_quota" && status.until !== null
-      ? new Date(status.until).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
-      : null;
+    status.kind === "waiting_quota" && status.until !== null ? restTime(status.until, now) : null;
   const quotaUntilCountdown =
     status.kind === "waiting_quota" && status.until !== null && status.until > now
       ? formatCountdown(status.until - now)
@@ -251,6 +250,7 @@ export const GroupNonstopBar = memo(function GroupNonstopBar({
             disabled={busy}
             className="h-6 gap-1 px-2 text-muted-foreground hover:text-destructive"
             onClick={() => void updateNonstop({ mode: "off" })}
+            aria-label={t("chat.nonstopStop")}
             title={t("chat.nonstopStop")}
           >
             <Square className="size-3 fill-current" aria-hidden />

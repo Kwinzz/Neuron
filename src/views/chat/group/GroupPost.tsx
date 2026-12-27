@@ -6,7 +6,7 @@ import { MentionContext } from "@/components/markdown/mentions";
 import { AgentLogo } from "@/components/ui/AgentLogo";
 import { locale, t } from "@/i18n";
 import { agentMeta } from "@/lib/agents";
-import { findMentions, type MentionTarget } from "@/lib/group";
+import { findMentions, type MentionTarget, normalizeOpeningAddress } from "@/lib/group";
 import { useLive } from "@/stores/live";
 import { AssistantText } from "../AssistantText";
 import { MemberWork } from "./MemberWork";
@@ -24,11 +24,12 @@ const MAX_HEADER_ADDRESSEES = 3;
 const BETWEEN_MENTIONS = /^[\s*,;:&+]*(?:(?:et|and)\s+)?$/i;
 
 /**
- * Who the message is for: the `@mentions` that open it (excluding the author itself). One met further on is only a part
+ * Who the message is for: the `@mentions` (or the bare name, « Gemini, … ») that open it, the author excluded. One met further on is only a part
  * of a message meant for the user.
  */
-function extractAddressees(text: string, authorHandle: string, targets: readonly MentionTarget[] | null): Addressee[] {
+function extractAddressees(message: string, authorHandle: string, targets: readonly MentionTarget[] | null): Addressee[] {
   if (!targets || targets.length === 0) return [];
+  const text = normalizeOpeningAddress(message, targets);
   const spans = findMentions(text, targets);
   if (spans.length === 0) return [];
   const selfLower = authorHandle.toLowerCase();

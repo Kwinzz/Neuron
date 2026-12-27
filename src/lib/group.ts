@@ -97,6 +97,21 @@ function isMention(word: string, targets: readonly MentionTarget[]): boolean {
   return /^\p{L}{3,}$/u.test(name) && targets.some(({ handle }) => handle.toLowerCase().split("-").includes(name));
 }
 
+/** Header only. A greeting like "Gemini," addresses a member without sending a wake-up mention. */
+export function normalizeOpeningAddress(text: string, targets: readonly MentionTarget[]): string {
+  const opening = /^\s*\*{0,2}([\p{L}\p{N}._-]+)\*{0,2}[ \t]*[,:]/u.exec(text);
+  const word = opening?.[1];
+  if (!word) return text;
+  const name = word.toLowerCase();
+  const matches = targets.filter(({ handle, agent }) => {
+    const full = handle.toLowerCase();
+    return full === name || (full.startsWith(name) && /[-._]/.test(full[name.length] ?? "")) ||
+      ALIASES[name] === agent || (/^\p{L}{3,}$/u.test(name) && full.split("-").includes(name));
+  });
+  const target = matches.length === 1 ? matches[0] : matches.find(({ handle }) => handle.toLowerCase() === name);
+  return target ? text.replace(word, () => `@${target.handle}`) : text;
+}
+
 /** Where `text` mentions a participant or everyone (same rules as `names::mentions` in Rust). */
 export function findMentions(text: string, targets: readonly MentionTarget[]): { start: number; end: number }[] {
   const found: { start: number; end: number }[] = [];

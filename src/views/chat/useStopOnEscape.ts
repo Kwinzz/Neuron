@@ -34,7 +34,7 @@ export function useStopOnEscape(threadId: string, active: boolean): boolean {
     "escape",
     (e) => {
       if (e.repeat || e.isComposing || e.defaultPrevented) return;
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       if (target?.tagName === "INPUT") return;
       if (target?.closest("[data-permission-card], [data-question-card], [data-plan-approval]")) return;
       if (

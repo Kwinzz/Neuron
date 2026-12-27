@@ -3,7 +3,7 @@ import test from "node:test";
 import type { GroupState } from "../bindings/GroupState.ts";
 import type { ProviderCatalog } from "../bindings/ProviderCatalog.ts";
 import type { ThreadStatus } from "../bindings/ThreadStatus.ts";
-import { findMentions, groupHandles, mentionAt, type MentionTarget, runningAgents, turnChoices } from "./group.ts";
+import { findMentions, groupHandles, mentionAt, type MentionTarget, normalizeOpeningAddress, runningAgents, turnChoices } from "./group.ts";
 
 function group(...statuses: ThreadStatus[]): GroupState {
   return {
@@ -48,6 +48,22 @@ test("names participants like the backend", () => {
   ];
   assert.deepEqual(groupHandles(members, providers), ["Opus-5.6", "Codex", "Opus-5.6-2", "Gemini-Neon"]);
   assert.deepEqual(groupHandles(members, []), ["Claude", "Codex", "Opus-5-6", "Gemini-4-Neon-High"]);
+});
+
+test("the header recognizes a direct greeting without introducing a real mention", () => {
+  const targets: MentionTarget[] = [
+    { handle: "Gemini-Neon", agent: "antigravity" },
+    { handle: "GPT-6.3-Astra", agent: "codex" },
+  ];
+  const message = "Gemini, ta #56 est relue. Astra continue.";
+  assert.equal(normalizeOpeningAddress(message, targets), "@Gemini-Neon, ta #56 est relue. Astra continue.");
+  assert.deepEqual(findMentions(message, targets), []);
+  assert.equal(normalizeOpeningAddress("**Astra** : merci", targets), "**@GPT-6.3-Astra** : merci");
+  for (const text of ["Gemini continue.", "Merci Gemini, super.", "Vu. @Gemini, merci", "@Gemini, merci", "Tous, salut"]) {
+    assert.equal(normalizeOpeningAddress(text, targets), text);
+  }
+  targets.push({ handle: "Gemini-Hydrogen", agent: "antigravity" });
+  assert.equal(normalizeOpeningAddress(message, targets), message);
 });
 
 test("finds mentions like the backend", () => {

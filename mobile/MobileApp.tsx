@@ -232,7 +232,10 @@ function useBackStack(depth: number, onStepBack: () => void): () => void {
       pushState: (data) => window.history.pushState(data, ""),
       go: (delta) => window.history.go(delta),
       hasOpenOverlay: () => document.querySelector(DISMISSIBLE_OVERLAY_SELECTOR) !== null,
-      dismissOverlay: () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      dismissOverlay: () => {
+        const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      },
     });
   }
 
