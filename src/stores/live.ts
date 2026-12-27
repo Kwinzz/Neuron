@@ -95,6 +95,8 @@ interface LiveState {
   hydrate: (summaries: ThreadSummary[], focusedThreadId?: string | null) => void;
   applyEvent: (envelope: AgentEventEnvelope, focusedThreadId: string | null) => void;
   setTitle: (threadId: string, title: string) => void;
+  /** Reads the tokens and cost of a chat again (`hydrate` keeps the live ones). */
+  reloadTotals: (threadId: string) => Promise<void>;
   markSeen: (id: string) => void;
   clearAttention: () => void;
   /** Hide a single thread card from the Live threads dock (does not stop or delete the chat). */
@@ -135,6 +137,17 @@ export const useLive = create<LiveState>((set, get) => ({
   threads: {},
   attention: {},
   dockDismissed: readDismissed(),
+
+  reloadTotals: async (threadId) => {
+    const summary = await ipc.getThread(threadId).catch(() => null);
+    if (!summary) return;
+    set((state) => {
+      const thread = state.threads[threadId];
+      if (!thread) return state;
+      const next = { ...thread, tokens: summary.tokens, costUsd: summary.costUsd };
+      return { threads: { ...state.threads, [threadId]: next } };
+    });
+  },
 
   hydrate: (summaries, focusedThreadId = useUi.getState().focusedThreadId) => {
     const advancedIds: string[] = [];

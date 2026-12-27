@@ -239,6 +239,10 @@ export function useAgentEventBridge(): void {
           statusBefore === undefined ||
           statusAfter === undefined ||
           statusMeta(statusBefore).active !== statusMeta(statusAfter).active;
+        // A side question has a cost but no end of turn.
+        if (envelope.event.kind === "CommandOutput" && envelope.event.name === "btw") {
+          void useLive.getState().reloadTotals(envelope.threadId);
+        }
         if (kind === "TokenUsageUpdate" || kind === "ThreadError" || (kind === "ThreadStatusChanged" && phaseChanged)) {
           if (!IS_PHONE_APP) useDashboard.getState().scheduleRefresh();
           useNav.getState().scheduleRefresh();
