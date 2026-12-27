@@ -6,7 +6,7 @@
 //! - After that, an agent only takes a turn when it is mentioned, given a task, or still owns an unfinished task.
 //! - Who mentions colleagues reads their answers, once all of them are done.
 //! - What a participant reads during its turn (`neuron_group`) doesn't wake it again, unless a mention stays unanswered.
-//! - An agent the user set aside only answers a message of the user that names it.
+//! - An agent set aside can answer a direct mention from the user or a colleague for one turn.
 //! - An agent out of turns waits: the group pauses when nobody else can go on.
 
 use crate::agents::events::AgentKind;
@@ -545,8 +545,13 @@ impl Schedule {
                 m.answered_by.clear();
             }
         }
-        if self.running() == 0 && self.members.iter().all(|m| m.wake.is_none()) {
-            for m in self.members.iter_mut().filter(|m| !m.benched && m.aside.is_none() && task_owners.contains(&m.id))
+        // A turn parked until a quota reset must not block reminders to other task owners.
+        let available = |m: &Member| !m.resting || (m.called && !m.spent);
+        if self.running() == 0 && !self.members.iter().any(|m| m.wake.is_some() && available(m)) {
+            for m in self
+                .members
+                .iter_mut()
+                .filter(|m| m.wake.is_none() && !m.benched && m.aside.is_none() && task_owners.contains(&m.id))
             {
                 m.wake = Some(Wake::Task);
             }
@@ -555,7 +560,7 @@ impl Schedule {
         let ready: Vec<_> = self
             .members
             .iter()
-            .filter(|m| !m.running && (!m.resting || (m.called && !m.spent)) && (max == 0 || m.turns < max))
+            .filter(|m| !m.running && available(m) && (max == 0 || m.turns < max))
             .filter_map(|m| m.wake.map(|w| (m.id.clone(), w)))
             .collect();
         if !ready.is_empty() {
@@ -804,6 +809,21 @@ mod tests {
         assert_eq!(s.next(&["a".into()]), Step::Settled);
         s.user_message(3, &[]);
         assert_eq!(started(s.next(&[])).len(), 3);
+    }
+
+    #[test]
+    fn a_parked_turn_does_not_block_an_available_task_owner() {
+        let mut s = trio(6);
+        s.user_message(1, &["a".into()]);
+        go(&mut s, 1);
+        s.ended("a", TurnEnd::Stopped);
+        s.set_resting("a", true, false);
+        s.park("a");
+        assert_eq!(s.next(&["b".into()]), Step::Start(vec![("b".into(), Wake::Task)]));
+        s.started("b", 1);
+        s.ended("b", TurnEnd::Answered);
+        s.set_resting("a", false, false);
+        assert_eq!(started(s.next(&[])), ["a"]);
     }
 
     #[test]
