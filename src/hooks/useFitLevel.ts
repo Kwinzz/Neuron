@@ -1,6 +1,6 @@
 import { type RefCallback, useCallback } from "react";
 
-/** 5: menu arrows hidden, remaining texts cut with an ellipsis. 6: even the icons don't fit, the row scrolls sideways. */
+/** 5: menu arrows hidden, model name truncated down to a readable minimum. 6: model turns icon-only; row scrolls if even icons overflow. */
 const MAX_LEVEL = 6;
 
 /**
