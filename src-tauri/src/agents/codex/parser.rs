@@ -30,6 +30,19 @@ fn u(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
+/// Token counters as Codex writes them (`turn.completed`, session log).
+pub(super) fn token_usage(v: &Value) -> TokenUsage {
+    let cached = u(v, "cached_input_tokens");
+    TokenUsage {
+        input: u(v, "input_tokens").saturating_sub(cached),
+        // `output_tokens` already includes the reasoning tokens.
+        output: u(v, "output_tokens"),
+        cache_read: cached,
+        cache_write: u(v, "cache_write_input_tokens"),
+        cost_usd: 0.0,
+    }
+}
+
 /// `"C:\…\powershell.exe" -Command 'echo hi'` → `echo hi`.
 pub fn display_command(raw: &str) -> String {
     // A command that contains a single quote is passed in double quotes: `/usr/bin/zsh -lc "echo 'a' \"$b\""`.
@@ -101,18 +114,8 @@ impl CodexParser {
             Some("item.updated") => v.get("item").map(|i| self.on_item(i, ItemPhase::Updated)).unwrap_or_default(),
             Some("item.completed") => v.get("item").map(|i| self.on_item(i, ItemPhase::Completed)).unwrap_or_default(),
             Some("turn.completed") => {
-                let usage = v.get("usage").cloned().unwrap_or(Value::Null);
-                let input = u(&usage, "input_tokens");
-                let cached = u(&usage, "cached_input_tokens");
                 vec![AdapterEvent::TurnComplete {
-                    usage: TokenUsage {
-                        input: input.saturating_sub(cached),
-                        // `output_tokens` already includes the reasoning tokens.
-                        output: u(&usage, "output_tokens"),
-                        cache_read: cached,
-                        cache_write: u(&usage, "cache_write_input_tokens"),
-                        cost_usd: 0.0,
-                    },
+                    usage: v.get("usage").map(token_usage).unwrap_or_default(),
                     duration_ms: None,
                     error: None,
                 }]

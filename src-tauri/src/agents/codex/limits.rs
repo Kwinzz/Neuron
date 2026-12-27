@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agents::RateLimitWindow;
+use crate::agents::events::TokenUsage;
 
 pub fn codex_home() -> Option<PathBuf> {
     match std::env::var_os("CODEX_HOME") {
@@ -95,6 +96,22 @@ pub fn from_log_line(line: &str) -> Option<(i64, Vec<RateLimitWindow>)> {
 pub struct CodexContextUsage {
     pub used_tokens: i64,
     pub window_tokens: Option<i64>,
+}
+
+/// Running total of a Codex thread, from one of its rollout lines.
+fn total_from_log_line(line: &str) -> Option<TokenUsage> {
+    if !line.contains("\"token_count\"") || !line.contains("\"total_token_usage\"") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    let total = value.pointer("/payload/info/total_token_usage").filter(|t| t.is_object())?;
+    Some(super::parser::token_usage(total))
+}
+
+/// Tokens used by a Codex thread since its beginning, if it is known.
+pub fn read_thread_total(thread_id: &str) -> Option<TokenUsage> {
+    let file = find_session(&codex_home()?.join("sessions"), thread_id)?;
+    std::fs::read_to_string(file).ok()?.lines().rev().find_map(total_from_log_line)
 }
 
 /// Latest rate limits and context usage recorded for a Codex thread.
@@ -186,6 +203,14 @@ mod tests {
         let (at, w) = from_log_line(line).unwrap();
         assert_eq!((at, w[0].window.as_str(), w[0].resets_at), (10_000, "seven_day", Some(15_000)));
         assert!(from_log_line(r#"{"type":"event_msg","payload":{"type":"agent_message"}}"#).is_none());
+    }
+
+    #[test]
+    fn running_total_of_a_log_line() {
+        let line = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":35949,"cached_input_tokens":27776,"output_tokens":444}}}}"#;
+        let total = total_from_log_line(line).unwrap();
+        assert_eq!((total.input, total.cache_read, total.output), (35949 - 27776, 27776, 444));
+        assert!(total_from_log_line(r#"{"payload":{"type":"token_count","info":null}}"#).is_none());
     }
 
     #[test]

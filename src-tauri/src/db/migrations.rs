@@ -29,6 +29,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0021_group_task_author", include_str!("../../migrations/0021_group_task_author.sql")),
     ("0022_group_work_until", include_str!("../../migrations/0022_group_work_until.sql")),
     ("0023_group_nonstop", include_str!("../../migrations/0023_group_nonstop.sql")),
+    ("0024_codex_turn_usage", include_str!("../../migrations/0024_codex_turn_usage.sql")),
 ];
 
 /// Schema version after all embedded migrations are applied.
@@ -106,6 +107,40 @@ mod tests {
         let mut conn = fresh();
         assert_eq!(current_version(&conn).unwrap(), LATEST_VERSION);
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
+    }
+
+    #[test]
+    fn codex_running_totals_become_the_usage_of_each_turn() {
+        let conn = fresh();
+        conn.execute_batch(
+            "INSERT INTO threads (id, agent, title, status, created_at, updated_at) VALUES ('x', 'codex', 'x', 'done', 0, 0);
+             INSERT INTO token_usage (thread_id, agent, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ts)
+             VALUES ('x', 'codex', 'm', 100, 10, 1000, 0, 1.0, 1), ('x', 'codex', 'm', 0, 0, 0, 0, 0, 2),
+                    ('x', 'codex', 'm', 150, 30, 5000, 0, 3.5, 3), ('x', 'codex', 'm', 20, 5, 100, 0, 0.2, 4);
+             INSERT INTO messages (id, thread_id, seq, role, content, meta_json, created_at) VALUES
+             ('a', 'x', 1, 'turn', '', '{\"usage\":{\"input\":100,\"output\":10,\"cacheRead\":1000,\"cacheWrite\":0,\"costUsd\":1.0}}', 1),
+             ('b', 'x', 2, 'turn', '', '{\"usage\":{\"input\":150,\"output\":30,\"cacheRead\":5000,\"cacheWrite\":0,\"costUsd\":3.5}}', 2);",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!("../../migrations/0024_codex_turn_usage.sql")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT input_tokens, output_tokens, cache_read_tokens, cost_usd FROM token_usage ORDER BY ts")
+            .unwrap();
+        let rows: Vec<(i64, i64, i64, f64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(100, 10, 1000, 1.0), (0, 0, 0, 0.0), (50, 20, 4000, 2.5), (20, 5, 100, 0.2)]);
+        let turn: (i64, f64) = conn
+            .query_row(
+                "SELECT json_extract(meta_json, '$.usage.cacheRead'), json_extract(meta_json, '$.usage.costUsd')
+                 FROM messages WHERE id = 'b'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(turn, (4000, 2.5));
     }
 
     #[test]
@@ -232,7 +267,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
-        assert_eq!(LATEST_VERSION, 23);
+        assert_eq!(LATEST_VERSION, 24);
 
         let flags: (Option<i64>, Option<i64>, Option<i64>) = conn
             .query_row("SELECT pinned_at, archived_at, deleted_at FROM threads WHERE id = 't1'", [], |r| {

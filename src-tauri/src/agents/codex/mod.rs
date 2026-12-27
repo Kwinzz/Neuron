@@ -175,6 +175,22 @@ impl AgentAdapter for CodexAdapter {
     }
 }
 
+/// Usage of one turn: `turn.completed` carries the running total of the Codex thread, earlier turns included.
+/// A total lower than the one before is a new count.
+fn turn_usage(total: TokenUsage, before: Option<TokenUsage>) -> TokenUsage {
+    let Some(b) = before else { return total };
+    let share = || {
+        Some(TokenUsage {
+            input: total.input.checked_sub(b.input)?,
+            output: total.output.checked_sub(b.output)?,
+            cache_read: total.cache_read.checked_sub(b.cache_read)?,
+            cache_write: total.cache_write.checked_sub(b.cache_write)?,
+            ..total
+        })
+    };
+    share().unwrap_or(total)
+}
+
 /// Runs turns one after another; prompts sent during a turn are queued.
 async fn session_loop(
     binary: String,
@@ -184,6 +200,11 @@ async fn session_loop(
     turn_pid: crate::agents::TurnPid,
 ) {
     let mut thread = spec.resume.clone();
+    // Running total of the thread at the end of the last turn; Codex's own log knows it for a resumed one.
+    let mut counted = match thread.clone() {
+        Some(id) => tokio::task::spawn_blocking(move || limits::read_thread_total(&id)).await.ok().flatten(),
+        None => None,
+    };
     let mut queue: VecDeque<crate::agents::UserTurn> = VecDeque::new();
     let cwd: PathBuf = spec.cwd.clone();
 
@@ -267,11 +288,19 @@ async fn session_loop(
                                 _ => {}
                             }
                             let event = match event {
-                                AdapterEvent::TurnComplete { usage, error, .. } => AdapterEvent::TurnComplete {
-                                    usage,
-                                    error,
-                                    duration_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
-                                },
+                                AdapterEvent::TurnComplete { usage: total, error, .. } => {
+                                    // A review has its own thread, and a failed turn reports no usage.
+                                    let usage = if is_review || total == TokenUsage::default() {
+                                        total
+                                    } else {
+                                        turn_usage(total, counted.replace(total))
+                                    };
+                                    AdapterEvent::TurnComplete {
+                                        usage,
+                                        error,
+                                        duration_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
+                                    }
+                                }
                                 other => other,
                             };
                             let _ = events.send(event);
@@ -354,6 +383,15 @@ async fn session_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_counts_only_its_own_tokens() {
+        let total = |input, output, cache_read| TokenUsage { input, output, cache_read, ..TokenUsage::default() };
+        let first = total(100, 10, 1000);
+        assert_eq!(turn_usage(first, None), first);
+        assert_eq!(turn_usage(total(150, 30, 5000), Some(first)), total(50, 20, 4000));
+        assert_eq!(turn_usage(total(20, 5, 100), Some(first)), total(20, 5, 100));
+    }
 
     fn spec(mode: &str) -> SessionSpec {
         SessionSpec {

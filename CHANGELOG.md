@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - Back on the window after a while, every chat is read again when you open it, not only the one on screen.
 - Small windows: the model picker of the prompt bar becomes an icon instead of showing half a letter.
 - Long chats: a missed message recovered on return no longer shifts what you were reading.
+- Codex: the cost and tokens of a chat were counted several times (each turn added the whole conversation so far). Past
+  turns are corrected too.
 - Groups: the arrow also shows who a message starts with when the name has no `@` ("Gemini, …").
 - Phone: the Back button no longer fails when a menu or dialog is open over a chat; the bar of a group stays on one line.
 - 24/7 mode: a reset that isn't today shows its date.
