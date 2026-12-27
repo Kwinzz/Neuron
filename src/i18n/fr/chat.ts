@@ -429,7 +429,7 @@ const chat = {
   nonstopRestIdle: "Au repos (en attente)",
   nonstopResumeIn: "reprise dans {time}",
   nonstopResumeAt: "à {time}",
-  nonstopQuotaResetAt: "reset à {time}",
+  nonstopQuotaResetAt: "à {time}",
   mentionTitle: "À qui s’adresse le message",
   mentionEveryone: "Tous",
 } satisfies Record<string, Message>;

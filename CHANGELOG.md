@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 - Groups: an AI woken for one turn shows that it works instead of the moon, and "Rest until the reset" is no longer
   offered to an AI that already does.
 - Small windows: the names at the top of a group message no longer squeeze each other.
+- Messages that arrive while the window is hidden or in the tray no longer stay invisible.
+- Back on the window after a while, every chat is read again when you open it, not only the one on screen.
+- `/btw`: Neuron's hidden summary line no longer shows in the answer.
 
 ## [0.4.1] - 2026-12-27
 

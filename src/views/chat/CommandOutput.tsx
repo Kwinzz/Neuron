@@ -3,6 +3,7 @@ import { ChevronDown, SquareTerminal } from "lucide-react";
 import { cn } from "cn";
 import type { ChatItem } from "@/bindings/ChatItem";
 import { Markdown } from "@/components/markdown/Markdown";
+import { stripSummaryLine } from "@/lib/turnSummary";
 import { type OutputBlock, looksLikeMarkdown, splitOutput } from "./slashText";
 import { t } from "@/i18n";
 
@@ -77,7 +78,7 @@ export const CommandOutput = memo(function CommandOutput({ item }: { item: Comma
       {open && (
         <div className="max-h-112 overflow-y-auto border-t px-3 py-3">
           {markdown ? (
-            <Markdown size={side ? undefined : "xs"}>{item.output}</Markdown>
+            <Markdown size={side ? undefined : "xs"}>{side ? stripSummaryLine(item.output) : item.output}</Markdown>
           ) : (
             <div className="flex flex-col gap-3">
               {blocks.map((block, i) =>

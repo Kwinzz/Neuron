@@ -4,7 +4,7 @@ import { locale, t } from "@/i18n";
 import { agentMeta } from "@/lib/agents";
 import { formatCountdown, formatPercent, formatRelative } from "@/lib/format";
 import { quotaLabel, quotaTone, type Subscription } from "./chatQuotas";
-import { normalizeQuotaPct, normalizeQuotaRatio } from "./group/nonstopMeta";
+import { normalizeQuotaPct, normalizeQuotaRatio, resetFormat } from "./group/nonstopMeta";
 
 /** One subscription in detail: each window, how full it is, when it resets, and optional 24/7 limit marker. */
 export function SubscriptionQuota({
@@ -36,7 +36,7 @@ export function SubscriptionQuota({
       {windows.map((w) => {
         const resetClock =
           w.resetsAt != null && w.resetsAt > now
-            ? new Date(w.resetsAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+            ? new Date(w.resetsAt).toLocaleString(locale(), resetFormat(w.resetsAt, now))
             : null;
         return (
           <div key={w.window} className="flex flex-col gap-1">

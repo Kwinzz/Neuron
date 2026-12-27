@@ -866,8 +866,18 @@ html.platform-linux .chat-working-dot {
   }
 }
 
-/* Hidden in the tray or minimized (hooks/usePauseWhenHidden.ts): nothing moves. */
-html[data-hidden] *,
+/* Hidden in the tray or minimized (hooks/usePauseWhenHidden.ts): endless animations stop. Never the entrances, which
+   start transparent: paused, a message received meanwhile would stay invisible. */
+html[data-hidden]
+  :is(
+    [class*="animate-ping"],
+    [class*="animate-pulse"],
+    [class*="animate-spin"],
+    .chat-pulse,
+    .chat-working-text,
+    .chat-working-dot,
+    .chat-working-logo
+  ),
 html[data-hidden] *::before,
 html[data-hidden] *::after {
   animation-play-state: paused !important;

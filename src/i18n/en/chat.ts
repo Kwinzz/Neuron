@@ -424,7 +424,7 @@ const chat: Translation<typeof fr> = {
   nonstopRestIdle: "Resting (idle)",
   nonstopResumeIn: "resumes in {time}",
   nonstopResumeAt: "at {time}",
-  nonstopQuotaResetAt: "resets at {time}",
+  nonstopQuotaResetAt: "at {time}",
   mentionTitle: "Who the message is for",
   mentionEveryone: "All",
 };
