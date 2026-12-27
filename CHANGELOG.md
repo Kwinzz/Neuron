@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+### Fixed
+- Chats: the view stays on the answer being written. It could jump up when a long answer ended, or stop following while
+  you typed a message of several lines, and show "New messages" although you had not scrolled.
+
 ## [0.4.3] - 2026-12-27
 
 ### Added

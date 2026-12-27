@@ -237,6 +237,7 @@ export const Timeline = memo(function Timeline({
   hidden = false,
   embedded = false,
   groupDelivery = null,
+  onJump,
 }: {
   items: ChatItem[];
   threadId: string;
@@ -248,6 +249,8 @@ export const Timeline = memo(function Timeline({
   embedded?: boolean;
   /** Mid-turn delivery status for the latest user message in a group chat. */
   groupDelivery?: GroupMessageDelivery | null;
+  /** The view is about to go to an earlier item: stop following the last message. */
+  onJump?: () => void;
 }) {
   // Items present at first render (history) don't animate; only what arrives afterwards does.
   const initial = useRef<Set<string> | null>(null);
@@ -420,6 +423,7 @@ export const Timeline = memo(function Timeline({
   const [expandedTool, setExpandedTool] = useState<{ id: string; seq: number } | null>(null);
   const handleJumpToTool = useCallback(
     (toolId: string) => {
+      onJump?.();
       const targetEl = document.getElementById(`tool-item-${toolId}`);
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: "auto", block: "center" });
@@ -433,7 +437,7 @@ export const Timeline = memo(function Timeline({
         setExpandedTool((prev) => ({ id: toolId, seq: (prev?.seq ?? 0) + 1 }));
       }
     },
-    [items, effectiveStart],
+    [items, effectiveStart, onJump],
   );
 
   useEffect(() => {

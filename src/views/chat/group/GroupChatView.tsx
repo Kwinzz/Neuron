@@ -62,7 +62,7 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
 
   const scrollRoot = useScrollRoot();
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
-  const { showPill, scrollToBottom } = useStickToBottom(scrollRoot, contentEl);
+  const { showPill, scrollToBottom, release } = useStickToBottom(scrollRoot, contentEl);
   const confirmStop = useStopOnEscape(threadId, active);
 
   useEffect(() => {
@@ -250,7 +250,14 @@ export function GroupChatView({ threadId, onBack }: { threadId: string; onBack?:
               <p className="mt-1 text-sm text-muted-foreground">{t("chat.groupEmptyHint")}</p>
             </div>
           ) : (
-            <Timeline items={visibleItems} threadId={threadId} agent={agent} active={active} groupDelivery={delivery} />
+            <Timeline
+              items={visibleItems}
+              threadId={threadId}
+              agent={agent}
+              active={active}
+              groupDelivery={delivery}
+              onJump={release}
+            />
           )}
           {loaded && liveCardsCount > 0 && (
             <div className="flex min-w-0 flex-col gap-4">

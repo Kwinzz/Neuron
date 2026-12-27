@@ -396,6 +396,10 @@ export const Composer = memo(function Composer({
       return;
     }
     const prevScrollTop = el.scrollTop;
+    // The box keeps its height while the field is folded to be measured: a shorter page, even for an instant, makes
+    // the browser move the conversation up.
+    const box = el.parentElement;
+    if (box) box.style.minHeight = `${box.offsetHeight}px`;
     el.style.height = "auto";
     const maxAuto = Math.min(COMPOSER_AUTO_MAX_HEIGHT, composerMaxHeight());
     const scrollH = el.scrollHeight;
@@ -404,6 +408,7 @@ export const Composer = memo(function Composer({
     }
     const overflows = scrollH > maxAuto;
     el.style.height = `${Math.min(scrollH, maxAuto)}px`;
+    if (box) box.style.minHeight = "";
     const nextOverflow = overflows ? "auto" : "hidden";
     if (el.style.overflowY !== nextOverflow) el.style.overflowY = nextOverflow;
     if (overflows) {

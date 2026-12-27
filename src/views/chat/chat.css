@@ -117,11 +117,15 @@
   animation: chat-rise 0.3s ease-out both;
 }
 
-/* Skip layout/paint for off-screen settled timeline items in long chats. */
+/* Skip layout/paint for off-screen settled timeline items in long chats.
+ * `auto` is on every item, settled or not: the browser then already knows an item's real height when it settles.
+ * Without it, a long answer counted as 96px for a frame: the page collapsed and the view jumped up. */
 @supports (content-visibility: auto) {
+  [data-timeline-item] {
+    contain-intrinsic-size: auto 96px;
+  }
   .timeline-item-settled {
     content-visibility: auto;
-    contain-intrinsic-size: auto 96px;
   }
 }
 

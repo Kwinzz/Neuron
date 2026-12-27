@@ -74,7 +74,7 @@ function AgentChatView({ threadId, onBack, viewTab: controlledViewTab, onViewTab
     setContentEl(el);
   }, []);
   const showAgents = viewTab === "agents" && subagentCount > 0;
-  const { showPill, scrollToBottom } = useStickToBottom(scrollRoot, contentEl, showAgents);
+  const { showPill, scrollToBottom, release } = useStickToBottom(scrollRoot, contentEl, showAgents);
 
   useEffect(() => {
     void useChat.getState().load(threadId);
@@ -157,7 +157,7 @@ function AgentChatView({ threadId, onBack, viewTab: controlledViewTab, onViewTab
             </p>
           </div>
         ) : (
-          <Timeline items={items} threadId={threadId} agent={agent} active={active} hidden={showAgents} />
+          <Timeline items={items} threadId={threadId} agent={agent} active={active} hidden={showAgents} onJump={release} />
         )}
         {loaded && working && <WorkingIndicator threadId={threadId} />}
         {/* Codex / Antigravity: no plan approval of their own, offer to run the plan only after a completed Plan turn. */}
