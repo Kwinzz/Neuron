@@ -373,6 +373,9 @@ export const ipc = {
     call<void>(deviceOfThread(threadId), "rest_group_member", { threadId, memberId, until }),
   /** What a participant did behind one of its messages. */
   groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
+  /** Takes a participant out (never the last one); its messages stay. Paired computer: `RemoteCapabilities.groupRemove`. */
+  removeGroupMember: (threadId: string, memberId: string) =>
+    callThread(deviceOfThread(threadId), "remove_group_member", { threadId, memberId }),
     call<ChatItem[]>(deviceOfThread(memberId), "get_group_work", { memberId, fromSeq, toSeq }),
   /** Slash commands of a provider in a folder (« / » menu; cached 15 min server-side). */
   listSlashCommands: (agent: AgentKind, cwd: string | null, device: string | null = null) =>

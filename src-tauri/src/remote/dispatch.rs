@@ -152,6 +152,7 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
         | "set_thread_archived" => Chat,
         // Browsing folders shows the host's disk: same level as creating a project there.
         // Saving `.neuron/context.md` injects into future system prompts, matching memory edits (Full).
+        | "remove_group_member"
         "save_project_context"
         | "delete_thread"
         | "move_thread"
@@ -340,6 +341,9 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         }
         "stop_thread" => json(threads::stop_thread_inner(state, arg(a, "threadId")?).await?),
         "get_thread_history" => json(threads::get_thread_history_inner(state, arg(a, "threadId")?).await?),
+        "remove_group_member" => {
+            json(groups::remove_group_member_inner(state, arg(a, "threadId")?, arg(a, "memberId")?).await?)
+        }
         "get_thread_subagents" => json(threads::get_thread_subagents_inner(state, arg(a, "threadId")?).await?),
         "rename_thread" => json(threads::rename_thread_inner(state, arg(a, "threadId")?, arg(a, "title")?).await?),
         "delete_thread" => json(threads::delete_thread_inner(state, arg(a, "threadId")?).await?),

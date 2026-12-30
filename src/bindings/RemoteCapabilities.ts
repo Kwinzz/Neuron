@@ -34,6 +34,10 @@ groupNonstop: boolean,
  */
 groupRest: boolean, 
 /**
+ * Whether a participant can be taken out of a group.
+ */
+groupRemove: boolean, 
+/**
  * Whether it can send its usage to a device that merges it (`usage_slices`).
  */
 usageExport: boolean, };

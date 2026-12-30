@@ -6,7 +6,8 @@ use crate::agents::events::{DeltaChannel, TokenUsage};
 use crate::agents::registry::AgentRegistry;
 use crate::agents::{AdapterEvent, AgentAdapter, SessionCommand, SessionHandle, SessionSpec};
 use crate::commands::groups::{
-    GroupMemberInput, NewGroupChatInput, add_group_members_inner, create_group_chat_inner, set_group_nonstop_inner,
+    GroupMemberInput, NewGroupChatInput, add_group_members_inner, create_group_chat_inner, remove_group_member_inner,
+    set_group_nonstop_inner,
 };
 use crate::commands::threads as cmd;
 use crate::db::chat::ChatItem;
@@ -837,6 +838,55 @@ async fn an_agent_joins_a_group_under_way_and_reads_what_was_said() {
     assert_eq!(chat.group.unwrap().members[2].handle, "Codex-2");
     let two = [joining(AgentKind::Codex), joining(AgentKind::Codex)].concat();
     assert!(add_group_members_inner(&b.state, id.clone(), two).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_agent_leaves_its_messages_and_gives_back_its_tasks() {
+    let b = bench(|kind, text, _| {
+        if text.contains("travaille") && kind == AgentKind::ClaudeCode {
+            Act::Hang
+        } else {
+            Act::Say(format!("ok {}", name(kind)))
+        }
+    });
+    let id = b.create("@Claude bonjour").await;
+    let claude = b.until(&id, GroupPhase::Done).await.members[0].thread_id.clone();
+    b.state.groups.send_user(&id, "@Claude travaille", Vec::new(), None).await.unwrap();
+    b.settle(&id, "at work", |_| b.received(AgentKind::ClaudeCode).len() == 2).await;
+    for title in ["finie", "en cours"] {
+        let mut claim = act("claim");
+        claim.title = Some(title.into());
+        run(&b.state, &claude, claim).await.unwrap();
+    }
+    let mut complete = act("complete");
+    complete.id = Some(1);
+    run(&b.state, &claude, complete).await.unwrap();
+
+    // Removed in the middle of its turn.
+    let chat = remove_group_member_inner(&b.state, id.clone(), claude.clone()).await.unwrap();
+    assert_eq!(chat.agent, AgentKind::Antigravity, "the next one coordinates");
+    let state = b.settle(&id, "over", |g| g.phase != GroupPhase::Running).await;
+    assert_eq!(state.members.iter().map(|m| m.handle.as_str()).collect::<Vec<_>>(), ["Antigravity", "Codex"]);
+    assert_eq!(state.tasks[0].owner.as_deref(), Some("Claude"), "what it did stays in its name");
+    assert_eq!(state.tasks[1].owner, None);
+    assert!(b.posts(&id).await.contains(&("Claude".to_string(), "ok claude".to_string())));
+    assert!(b.state.groups.post(&claude, "encore moi").await.is_err());
+    assert!(remove_group_member_inner(&b.state, id.clone(), claude).await.is_err());
+
+    // The others go on without it, and the same model can come back under its name.
+    b.state.groups.send_user(&id, "la suite ?", Vec::new(), None).await.unwrap();
+    b.settle(&id, "answered", |g| g.phase == GroupPhase::Done && !b.received(AgentKind::Codex).is_empty()).await;
+    assert_eq!(b.received(AgentKind::ClaudeCode).len(), 2);
+    let chat = add_group_members_inner(&b.state, id.clone(), joining(AgentKind::ClaudeCode)).await.unwrap();
+    assert_eq!(chat.group.unwrap().members[2].handle, "Claude");
+
+    // Never the last one.
+    for _ in 0..2 {
+        let first = b.group(&id).await.members[0].thread_id.clone();
+        remove_group_member_inner(&b.state, id.clone(), first).await.unwrap();
+    }
+    let last = b.group(&id).await.members[0].thread_id.clone();
+    assert!(remove_group_member_inner(&b.state, id, last).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

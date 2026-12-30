@@ -133,6 +133,12 @@ enum Cmd {
         base: String,
         reply: Reply,
     },
+    /// Takes a participant out of the group.
+    Remove {
+        group: String,
+        member: String,
+        reply: Reply,
+    },
     Continue {
         group: String,
         member: Option<String>,
@@ -295,6 +301,12 @@ impl Groups {
     pub async fn join(&self, group: &str, member: &str, base: &str) -> AppResult<()> {
         let (group, member, base) = (group.to_string(), member.to_string(), base.to_string());
         self.ask(|reply| Cmd::Join { group, member, base, reply }).await
+    }
+
+    /// `member` leaves the group; its messages stay.
+    pub async fn remove(&self, group: &str, member: &str) -> AppResult<()> {
+        let (group, member) = (group.to_string(), member.to_string());
+        self.ask(|reply| Cmd::Remove { group, member, reply }).await
     }
 
     pub fn tasks_changed(&self, group: &str, assigned: Option<String>, report: Option<(String, String)>) {
@@ -483,6 +495,12 @@ impl Rooms {
             Cmd::Tick => self.tick().await,
             Cmd::Join { group, member, base, reply } => {
                 let done = self.join(&group, &member, &base).await;
+                let ok = done.is_ok();
+                let _ = reply.send(done);
+                if ok { self.advance(&group).await } else { Ok(()) }
+            }
+            Cmd::Remove { group, member, reply } => {
+                let done = self.remove(&group, &member).await;
                 let ok = done.is_ok();
                 let _ = reply.send(done);
                 if ok { self.advance(&group).await } else { Ok(()) }
@@ -1056,6 +1074,47 @@ impl Rooms {
             m.joined_at = Some(m.last_other);
         }
         Ok(())
+    }
+
+    async fn remove(&mut self, group: &str, member: &str) -> AppResult<()> {
+        let room = self.room(group).await?;
+        let Some(m) = room.schedule.member(member) else { return Err(not_a_member()) };
+        let (handle, running) = (m.handle.clone(), m.running);
+        if room.schedule.members.len() < 2 {
+            return Err(AppError::Invalid(crate::tr!(
+                "c'est la seule IA du chat : elle ne peut pas être retirée",
+                "it is the only AI of this chat: it cannot be removed"
+            )));
+        }
+        let led = room.schedule.members.first().is_some_and(|m| m.id == member);
+        let (gid, mid) = (group.to_string(), member.to_string());
+        let left = self.state.db.call(move |c| groups::remove_member(c, &gid, &mid, now_ms())).await?;
+        // From here on, what its agent still emits is ignored.
+        self.group_of.insert(member.to_string(), None);
+        let room = self.room(group).await?;
+        room.schedule.remove(member);
+        room.approvals.remove(member);
+        room.watch.remove(member);
+        room.reported.retain(|(id, _)| id != member);
+        let lead = room.schedule.members.first().map(|m| m.handle.clone()).filter(|_| led);
+        if running && let Err(err) = self.state.agents.stop(&self.state.events, &self.state.db, member) {
+            tracing::warn!(%err, "removed participant not stopped");
+        }
+        self.state.agents.shutdown(member);
+        let mut text = crate::tr!(
+            "@{handle} a été retirée du groupe par l'utilisateur.",
+            "@{handle} was removed from the group by the user."
+        );
+        if let Some(lead) = lead {
+            text.push_str(&crate::tr!(" @{lead} coordonne maintenant.", " @{lead} now coordinates."));
+        }
+        if left > 0 {
+            text.push_str(crate::i18n::pick(
+                " Ses tâches sont à reprendre par les autres (vérifiez d'abord ce qui est déjà fait).",
+                " Its tasks are for the others to take (check first what is already done).",
+            ));
+        }
+        self.notice(group, GroupNoticeLevel::Info, None, &text).await
     }
 
     async fn set_aside(&mut self, group: &str, member: &str, until: Option<i64>) -> AppResult<()> {

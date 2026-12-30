@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Clock, Crown, Moon, RotateCcw, Square, Sun } from "lucide-react";
+import { Clock, Crown, Moon, RotateCcw, Square, Sun, UserMinus } from "lucide-react";
 import { cn } from "cn";
 import type { GroupMember } from "@/bindings/GroupMember";
 import { EffortPicker } from "@/components/chat/EffortPicker";
@@ -17,6 +17,7 @@ import { describeStatus, statusMeta, TONE_BG } from "@/lib/status";
 import { useChat } from "@/stores/chat";
 import { useLive } from "@/stores/live";
 import { useDeviceProviders } from "@/stores/models";
+import { useNav } from "@/stores/nav";
 import { toast } from "@/stores/toast";
 import { useSubscriptions } from "../chatQuotas";
 import { resumeGroup } from "./groupActions";
@@ -54,14 +55,17 @@ export const GroupMemberChip = memo(function GroupMemberChip({
   threadId,
   isLead = false,
   canRest,
+  canRemove,
 }: {
   member: GroupMember;
   threadId: string;
   isLead?: boolean;
   canRest: boolean;
+  canRemove: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const device = deviceOfThread(threadId);
   const providers = useDeviceProviders(device);
   const rest = member.rest ?? null;
@@ -87,6 +91,20 @@ export const GroupMemberChip = memo(function GroupMemberChip({
     }
   };
 
+  const remove = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const updated = await ipc.removeGroupMember(threadId, member.threadId);
+      useLive.getState().hydrate([updated]);
+      void useNav.getState().load();
+    } catch (err) {
+      toast({ tone: "danger", title: t("chat.groupRemoveFailed"), description: ipcErrorMessage(err) });
+    } finally {
+      setPending(false);
+    }
+  };
+
   const change = (model: string | null, effort: string | null) => {
     const group = useLive.getState().threads[threadId];
     if (!group) return;
@@ -103,7 +121,13 @@ export const GroupMemberChip = memo(function GroupMemberChip({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        setConfirming(false);
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -231,6 +255,29 @@ export const GroupMemberChip = memo(function GroupMemberChip({
                 name: member.handle,
               })}
             </p>
+          </div>
+        )}
+        {canRemove && (
+          <div className="flex flex-col gap-1.5 border-t pt-2">
+            {confirming ? (
+              <>
+                <p className="text-xs wrap-anywhere text-muted-foreground">{t("chat.groupRemoveHelp")}</p>
+                <Button variant="destructive" size="sm" disabled={pending} onClick={() => void remove()}>
+                  <UserMinus />
+                  <span className="truncate">{t("chat.groupRemoveConfirm", { name: member.handle })}</span>
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                disabled={pending}
+                onClick={() => setConfirming(true)}
+              >
+                <UserMinus /> {t("chat.groupRemove")}
+              </Button>
+            )}
           </div>
         )}
       </PopoverContent>

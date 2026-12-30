@@ -181,6 +181,25 @@ pub async fn rest_group_member(
     rest_group_member_inner(&state, thread_id, member_id, until).await
 }
 
+pub(crate) async fn remove_group_member_inner(
+    state: &AppState,
+    thread_id: String,
+    member_id: String,
+) -> AppResult<ThreadSummary> {
+    state.groups.remove(&thread_id, &member_id).await?;
+    summary(state, thread_id).await
+}
+
+/// Take a participant out of the group (never the last one). Its messages stay in the conversation.
+#[tauri::command]
+pub async fn remove_group_member(
+    state: State<'_, Shared>,
+    thread_id: String,
+    member_id: String,
+) -> AppResult<ThreadSummary> {
+    remove_group_member_inner(&state, thread_id, member_id).await
+}
+
 pub(crate) async fn create_group_chat_inner(state: &Shared, input: NewGroupChatInput) -> AppResult<ThreadSummary> {
     let nonstop = input.nonstop.clone().filter(|n| n.mode == GroupNonstopMode::On);
     let alone = nonstop.is_some() && input.members.len() == 1;

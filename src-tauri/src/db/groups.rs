@@ -280,8 +280,9 @@ pub fn author(conn: &Connection, member_id: &str) -> AppResult<GroupAuthor> {
 
 pub fn tasks(conn: &Connection, group_id: &str) -> AppResult<Vec<GroupTask>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT k.n, k.title, m.handle, k.owner, k.status, k.files_json, k.nudged, k.given_by
+        "SELECT k.n, k.title, COALESCE(m.handle, t.title), k.owner, k.status, k.files_json, k.nudged, k.given_by
          FROM group_tasks k LEFT JOIN group_members m ON m.thread_id = k.owner
+         LEFT JOIN threads t ON t.id = k.owner
          WHERE k.group_id = ?1 ORDER BY k.n",
     )?;
     let rows = stmt.query_map([group_id], |r| {
@@ -352,7 +353,7 @@ pub fn attach(conn: &Connection, list: &mut [ThreadSummary]) -> AppResult<()> {
         t.group = state(conn, &t.id)?;
         (t.tokens, t.cost_usd) = conn.query_row(
             "SELECT COALESCE(SUM(input_tokens + output_tokens), 0), COALESCE(SUM(cost_usd), 0.0) FROM token_usage
-             WHERE thread_id IN (SELECT thread_id FROM group_members WHERE group_id = ?1)",
+             WHERE thread_id IN (SELECT id FROM threads WHERE group_id = ?1)",
             [&t.id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -528,6 +529,27 @@ pub fn join(conn: &Connection, group_id: &str, thread_id: &str, base: &str) -> A
     )?;
     crate::db::threads::rename(conn, thread_id, &handle)?;
     Ok(handle)
+}
+
+/// Takes a participant out. Its hidden chat stays, for the steps behind its messages and what it consumed; its
+/// unfinished tasks are given back. Returns how many.
+pub fn remove_member(conn: &mut Connection, group_id: &str, member_id: &str, now: i64) -> AppResult<usize> {
+    let tx = conn.transaction()?;
+    let handle = author(&tx, member_id)?.handle;
+    let left = release_tasks(&tx, group_id, member_id, now)?;
+    // Still names it on the tasks it finished.
+    crate::db::threads::rename(&tx, member_id, &handle)?;
+    tx.execute("DELETE FROM group_members WHERE thread_id = ?1 AND group_id = ?2", params![member_id, group_id])?;
+    // The group is shown with the agent of its first participant.
+    tx.execute(
+        "UPDATE threads SET agent = COALESCE((
+             SELECT t.agent FROM group_members m JOIN threads t ON t.id = m.thread_id
+             WHERE m.group_id = ?1 ORDER BY m.position LIMIT 1), agent)
+         WHERE id = ?1",
+        [group_id],
+    )?;
+    tx.commit()?;
+    Ok(left)
 }
 
 /// Turns an ordinary chat into a group: `member_id`, a new hidden chat, takes over its agent, session, steps and usage;

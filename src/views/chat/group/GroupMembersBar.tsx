@@ -39,6 +39,7 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
   const device = deviceOfThread(threadId);
   const canNonstopHost = useDevices((s) => device === null || s.capabilities[device]?.groupNonstop === true);
   const canRest = useDevices((s) => device === null || s.capabilities[device]?.groupRest === true);
+  const canRemove = useDevices((s) => device === null || s.capabilities[device]?.groupRemove === true);
   const [addOpen, setAddOpen] = useState(false);
   const [nonstopDialogOpen, setNonstopDialogOpen] = useState(false);
 
@@ -98,6 +99,7 @@ export const GroupMembersBar = memo(function GroupMembersBar({ threadId }: { thr
                 threadId={threadId}
                 isLead={idx === 0}
                 canRest={canRest && group.members.length > 1}
+                canRemove={canRemove && group.members.length > 1}
               />
             ))}
             {canAddMore && (

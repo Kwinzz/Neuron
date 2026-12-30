@@ -213,6 +213,21 @@ impl Schedule {
         first.map(|m| m.id.clone()).into_iter().collect()
     }
 
+    /// A participant leaves the group: nobody waits for it any more.
+    pub fn remove(&mut self, id: &str) {
+        let Some(m) = self.member_mut(id) else { return };
+        m.aside = None;
+        m.asked_at = 0;
+        // Like a stopped turn: those waiting only for its answer go on.
+        self.ended(id, TurnEnd::Stopped);
+        self.members.retain(|m| m.id != id);
+        for m in &mut self.members {
+            m.owes.retain(|o| o.asker != id);
+            m.answered_by.retain(|a| a != id);
+            m.reports_to = m.reports_to.take().filter(|b| b != id);
+        }
+    }
+
     /// The user sets a participant aside, or takes it back (`None`).
     pub fn set_aside(&mut self, id: &str, aside: Option<i64>) {
         let busy = !self.held && self.running() > 0;
@@ -598,6 +613,21 @@ mod tests {
             s.started(id, latest);
         }
         ids
+    }
+
+    #[test]
+    fn nobody_waits_for_a_removed_participant() {
+        let mut s = trio(6);
+        s.user_message(1, &[]);
+        go(&mut s, 1);
+        s.post(2, Some("a"), &[]);
+        s.ended("a", TurnEnd::Answered);
+        s.post(3, Some("b"), &[]);
+        s.ended("b", TurnEnd::Answered);
+        assert_eq!(s.next(&[]), Step::Working);
+        s.remove("c");
+        assert_eq!(go(&mut s, 3), ["a", "b"], "the first answers are shared without it");
+        assert!(s.member("c").is_none());
     }
 
     #[test]

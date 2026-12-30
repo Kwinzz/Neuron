@@ -106,6 +106,9 @@ pub struct RemoteCapabilities {
     /// Whether a participant of a group can be set aside.
     #[serde(default)]
     pub group_rest: bool,
+    /// Whether a participant can be taken out of a group.
+    #[serde(default)]
+    pub group_remove: bool,
     /// Whether it can send its usage to a device that merges it (`usage_slices`).
     #[serde(default)]
     pub usage_export: bool,

@@ -144,6 +144,7 @@ pub fn capabilities(settings: &RemoteSettings) -> RemoteCapabilities {
         group_chats: true,
         group_nonstop: true,
         group_rest: true,
+        group_remove: true,
         usage_export: true,
     }
 }
