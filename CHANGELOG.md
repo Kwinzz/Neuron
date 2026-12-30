@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), der
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-30
+
+### Added
+- Groups: take an AI out of a group (click it above the message box, then "Remove from group"). Its messages and usage
+  stay in the chat, its unfinished tasks go back to the others, and the next AI coordinates if it was the first one. From
+  a phone or another PC, both devices need this version.
+- Claude Code: fast mode, with `/fast` or the lightning button of the prompt bar, on the models that have it. Off by
+  default: it costs twice the standard rate, taken from your usage credits even if your plan has quota left. Neuron
+  checks the model and the account before turning it on, and tells whether the last answer was really served fast.
+  Not in group chats.
+
 ## [0.4.4] - 2026-12-27
 
 ### Fixed
