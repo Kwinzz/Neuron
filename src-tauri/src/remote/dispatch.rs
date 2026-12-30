@@ -124,6 +124,14 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
                 || args.pointer("/settings/planAutoApprove").and_then(Value::as_bool) == Some(true);
             if bypass { Full } else { Chat }
         }
+        // Turning it on spends the host's usage credits.
+        "set_fast_mode" => {
+            if args.pointer("/enabled").and_then(Value::as_bool) == Some(false) {
+                Chat
+            } else {
+                Full
+            }
+        }
         "respond_permission" => {
             if is_elevated_mode(str_at("/mode")) {
                 Full
@@ -144,6 +152,7 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
         | "set_group_work"
         | "set_group_nonstop"
         | "rest_group_member"
+        | "remove_group_member"
         | "add_group_members"
         | "stop_thread"
         | "rename_thread"
@@ -152,7 +161,6 @@ pub fn required_level_for(client: &str, method: &str, args: &Value) -> Option<Ac
         | "set_thread_archived" => Chat,
         // Browsing folders shows the host's disk: same level as creating a project there.
         // Saving `.neuron/context.md` injects into future system prompts, matching memory edits (Full).
-        | "remove_group_member"
         "save_project_context"
         | "delete_thread"
         | "move_thread"
@@ -333,6 +341,9 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         "rest_group_member" => json(
             groups::rest_group_member_inner(state, arg(a, "threadId")?, arg(a, "memberId")?, arg(a, "until")?).await?,
         ),
+        "remove_group_member" => {
+            json(groups::remove_group_member_inner(state, arg(a, "threadId")?, arg(a, "memberId")?).await?)
+        }
         "set_group_nonstop" => {
             json(groups::set_group_nonstop_inner(state, arg(a, "threadId")?, arg(a, "input")?).await?)
         }
@@ -341,9 +352,6 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         }
         "stop_thread" => json(threads::stop_thread_inner(state, arg(a, "threadId")?).await?),
         "get_thread_history" => json(threads::get_thread_history_inner(state, arg(a, "threadId")?).await?),
-        "remove_group_member" => {
-            json(groups::remove_group_member_inner(state, arg(a, "threadId")?, arg(a, "memberId")?).await?)
-        }
         "get_thread_subagents" => json(threads::get_thread_subagents_inner(state, arg(a, "threadId")?).await?),
         "rename_thread" => json(threads::rename_thread_inner(state, arg(a, "threadId")?, arg(a, "title")?).await?),
         "delete_thread" => json(threads::delete_thread_inner(state, arg(a, "threadId")?).await?),
@@ -362,6 +370,9 @@ pub async fn call(state: &Shared, client: &str, level: AccessLevel, method: &str
         "update_thread_settings" => {
             json(threads::update_thread_settings_inner(state, arg(a, "threadId")?, arg(a, "settings")?).await?)
         }
+        "set_fast_mode" => json(
+            crate::agents::claude::fast::set(state, &arg::<String>(a, "threadId")?, Some(arg(a, "enabled")?)).await?,
+        ),
         "create_project" => json(threads::create_project_inner(state, arg(a, "path")?, arg(a, "name")?).await?),
         "delete_project" => json(threads::delete_project_inner(state, arg(a, "projectId")?).await?),
         "list_directory" => json(projects::list_directory_inner(arg(a, "path")?).await?),
@@ -537,6 +548,8 @@ mod tests {
         assert_eq!(required_level("create_thread", &create_plan_normal), Some(Chat));
         let settings = json!({"threadId": "t", "settings": {"permissionMode": "bypassPermissions"}});
         assert_eq!(required_level("update_thread_settings", &settings), Some(Full));
+        assert_eq!(required_level("set_fast_mode", &json!({"threadId": "t", "enabled": true})), Some(Full));
+        assert_eq!(required_level("set_fast_mode", &json!({"threadId": "t", "enabled": false})), Some(Chat));
         let settings_plan_bypass =
             json!({"threadId": "t", "settings": {"permissionMode": "plan", "planAutoApprove": true}});
         assert_eq!(required_level("update_thread_settings", &settings_plan_bypass), Some(Full));

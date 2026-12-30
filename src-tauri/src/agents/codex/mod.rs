@@ -347,7 +347,7 @@ async fn session_loop(
                         }
                         break;
                     }
-                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetConfig { .. } | SessionCommand::SideQuestion { .. }) => {}
+                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetFastMode(_) | SessionCommand::SetConfig { .. } | SessionCommand::SideQuestion { .. }) => {}
                 },
             }
         }
@@ -444,6 +444,7 @@ mod tests {
             attachments_dir: None,
             generic: None,
             claude_default_tools: Vec::new(),
+            fast_mode: false,
         }
     }
 

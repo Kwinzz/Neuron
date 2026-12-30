@@ -17,4 +17,8 @@ efforts: Array<string>, defaultEffort: string | null,
  * Model families whose reasoning level is a separate model id (Antigravity: `gemini-4-neon-high`):
  * effort -> concrete model id. The picker shows the family once and the level picks the variant.
  */
-effortModels: { [key in string]: string } | null, };
+effortModels: { [key in string]: string } | null, 
+/**
+ * Claude Code fast mode (`/fast`) works with this model.
+ */
+supportsFastMode: boolean, };

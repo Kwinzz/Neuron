@@ -45,7 +45,7 @@ export const CommandOutput = memo(function CommandOutput({ item }: { item: Comma
   const [open, setOpen] = useState(true);
   // « /btw »: the agent's own answer to a side question.
   const side = item.name === "btw";
-  const markdown = useMemo(() => side || looksLikeMarkdown(item.output), [side, item.output]);
+  const markdown = useMemo(() => side || item.name === "fast" || looksLikeMarkdown(item.output), [side, item.name, item.output]);
   const blocks = useMemo(() => (markdown ? [] : splitOutput(item.output)), [markdown, item.output]);
 
   // Done without a word (/compact, /clear): say so, else nothing shows that it worked.

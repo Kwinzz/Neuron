@@ -5,6 +5,7 @@ import type { ChatSettings } from "@/lib/models";
 import { useLive } from "@/stores/live";
 import { toast } from "@/stores/toast";
 import { ChatSettingsBar } from "./ChatSettingsBar";
+import { FastModeButton } from "./FastModeButton";
 import { t } from "@/i18n";
 
 /**
@@ -31,6 +32,7 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
   const onChange = useCallback(
     (next: ChatSettings) => {
       const seq = ++reqSeqRef.current;
+      const wasFast = useLive.getState().threads[threadId]?.fastMode.enabled ?? false;
       const wantedPlanBypass = next.permissionMode === "plan" && Boolean(next.planAutoApprove);
       ipc
         .updateThreadSettings(threadId, {
@@ -42,6 +44,9 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
         .then((summary) => {
           if (seq !== reqSeqRef.current) return;
           useLive.getState().hydrate([summary]);
+          if (wasFast && !summary.fastMode.enabled) {
+            toast({ tone: "info", title: t("chat.fastEndedTitle"), description: t("chat.fastEndedDesc") });
+          }
           if (wantedPlanBypass && summary.planAutoApprove !== true) {
             toast({
               tone: "warn",
@@ -59,15 +64,18 @@ export const ThreadSettingsBar = memo(function ThreadSettingsBar({ threadId }: {
   );
 
   return (
-    <ChatSettingsBar
-      key={threadId}
-      value={{ agent, model, effort, permissionMode, planAutoApprove }}
-      onChange={onChange}
-      device={device}
-      lockAgent
-      permissionsOnly={isGroup}
-      hasAntigravity={hasAntigravity}
-      disabled={!known}
-    />
+    <>
+      <ChatSettingsBar
+        key={threadId}
+        value={{ agent, model, effort, permissionMode, planAutoApprove }}
+        onChange={onChange}
+        device={device}
+        lockAgent
+        permissionsOnly={isGroup}
+        hasAntigravity={hasAntigravity}
+        disabled={!known}
+      />
+      <FastModeButton key={`fast-${threadId}`} threadId={threadId} />
+    </>
   );
 });

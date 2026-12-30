@@ -231,6 +231,8 @@ pub enum AgentEvent {
         #[serde(default)]
         plan_auto_approve: bool,
     },
+    /// Fast mode was turned on or off in this chat, or the CLI reported something new about it.
+    FastModeChanged { fast_mode: crate::agents::claude::fast::FastMode },
     /// Error reported by the adapter or the process. `fatal` ends the thread.
     ThreadError {
         message: String,

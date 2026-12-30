@@ -276,6 +276,7 @@ impl ClaudeParser {
                     }
                     out.push(AdapterEvent::SessionInit { session_ref, model });
                 }
+                out.extend(super::fast::read_report(v).map(AdapterEvent::FastMode));
                 if let Some(tools) = v.get("tools").and_then(Value::as_array) {
                     let raw: Vec<String> = tools.iter().filter_map(Value::as_str).map(str::to_string).collect();
                     let defaults = super::filter_default_tools(&raw);
@@ -950,6 +951,7 @@ impl ClaudeParser {
                 }
             }
         }
+        out.extend(super::fast::read_report(v).map(AdapterEvent::FastMode));
         out.push(AdapterEvent::TurnComplete {
             usage: tokens,
             duration_ms: v.get("duration_ms").and_then(Value::as_i64),

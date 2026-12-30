@@ -22,6 +22,7 @@ fn spec(model: &str, effort: Option<&str>) -> SessionSpec {
         append_system_prompt: None,
         mcp: None,
         claude_default_tools: Vec::new(),
+        fast_mode: false,
         remote_mcp: None,
         mcp_token: None,
         project_dir: None,
@@ -344,4 +345,56 @@ async fn slash_command_lists() {
         );
         assert!(!list.is_empty(), "{agent:?}");
     }
+}
+
+/// Runs one prompt with fast mode asked for at launch, then switched off live and on again: the reports of each turn.
+async fn fast_reports(prompt: &str, live: &[bool]) -> Vec<neuron_lib::agents::claude::fast::FastModeReport> {
+    let spec = SessionSpec { fast_mode: true, ..spec("claude-opus-5-5", Some("low")) };
+    let mut handle = ClaudeCodeAdapter::default().start(&spec).expect("start");
+    let mut live = live.iter();
+    let (mut last, mut reports) = (Default::default(), Vec::new());
+    handle.commands.send(SessionCommand::Prompt(prompt.into())).unwrap();
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_secs(120), handle.events.recv()).await {
+        match ev {
+            AdapterEvent::FastMode(report) => last = report,
+            AdapterEvent::TurnComplete { error, .. } => {
+                assert!(error.is_none(), "turn error: {error:?}");
+                reports.push(std::mem::take(&mut last));
+                match live.next() {
+                    Some(on) => {
+                        handle.commands.send(SessionCommand::SetFastMode(*on)).unwrap();
+                        handle.commands.send(SessionCommand::Prompt(prompt.into())).unwrap();
+                    }
+                    None => handle.commands.send(SessionCommand::Shutdown).unwrap(),
+                }
+            }
+            AdapterEvent::Exited { .. } => break,
+            _ => {}
+        }
+    }
+    reports
+}
+
+/// Free: a local command, no model call. The CLI accepts the opt-in and says whether the account can use it.
+#[tokio::test]
+#[ignore]
+async fn claude_fast_mode_opt_in() {
+    let reports = fast_reports("/context", &[false, true]).await;
+    println!("claude fast: {reports:?}");
+    assert_eq!(reports.len(), 3);
+    assert!(reports[0].state.is_some(), "opted in at launch");
+    assert!(reports[1].state.is_none(), "opted out live");
+    assert!(reports[2].state.is_some(), "opted in live");
+}
+
+/// Billed to the account's usage credits: only runs with NEURON_LIVE_FAST=1. The answer must really be served fast.
+#[tokio::test]
+#[ignore]
+async fn claude_fast_mode_answer_is_served_fast() {
+    if std::env::var("NEURON_LIVE_FAST").as_deref() != Ok("1") {
+        println!("skipped: set NEURON_LIVE_FAST=1 (uses paid usage credits)");
+        return;
+    }
+    let reports = fast_reports("Reply with exactly: ONE", &[]).await;
+    assert_eq!(reports[0].last_speed.as_deref(), Some("fast"), "{reports:?}");
 }

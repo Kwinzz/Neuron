@@ -3,6 +3,7 @@ import type { AccessIssue } from "./AccessIssue";
 import type { Attachment } from "./Attachment";
 import type { ChatItem } from "./ChatItem";
 import type { DeltaChannel } from "./DeltaChannel";
+import type { FastMode } from "./FastMode";
 import type { FileChange } from "./FileChange";
 import type { GroupState } from "./GroupState";
 import type { InterChatOrigin } from "./InterChatOrigin";
@@ -39,7 +40,7 @@ durationMs: number | null,
 /**
  * Effective permission mode the turn ran under (`"plan"` only when the whole turn stayed in Plan mode).
  */
-permissionMode?: string, } | { "kind": "ContextUsage", usedTokens: number, windowTokens: number | null, compactPercent: number | null, compactedAt: number | null, } | { "kind": "ThreadStatusChanged", status: ThreadStatus, detail: string | null, } | { "kind": "TurnSummary", outcome: TurnOutcome, summary: string, } | { "kind": "ThreadTitleChanged", title: string, } | { "kind": "PermissionModeChanged", mode: string, planAutoApprove: boolean, } | { "kind": "ThreadError", message: string, fatal: boolean, 
+permissionMode?: string, } | { "kind": "ContextUsage", usedTokens: number, windowTokens: number | null, compactPercent: number | null, compactedAt: number | null, } | { "kind": "ThreadStatusChanged", status: ThreadStatus, detail: string | null, } | { "kind": "TurnSummary", outcome: TurnOutcome, summary: string, } | { "kind": "ThreadTitleChanged", title: string, } | { "kind": "PermissionModeChanged", mode: string, planAutoApprove: boolean, } | { "kind": "FastModeChanged", fastMode: FastMode, } | { "kind": "ThreadError", message: string, fatal: boolean, 
 /**
  * Set when Neuron can offer the fix (install the CLI, sign in).
  */

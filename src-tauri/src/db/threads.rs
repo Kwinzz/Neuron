@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::agents::claude::fast::{FastMode, FastModeReport};
 use crate::agents::events::{AgentKind, PlanTask, ThreadStatus};
 use crate::error::{AppError, AppResult};
 
@@ -61,6 +62,9 @@ pub struct ThreadSummary {
     /// When `permission_mode == "plan"`, auto-approve non-interactive inspection tools (e.g. Bash, MCP).
     #[serde(default)]
     pub plan_auto_approve: bool,
+    /// Claude Code fast mode: asked for, and what the CLI reports.
+    #[serde(default)]
+    pub fast_mode: FastMode,
     /// Reasoning effort (None = CLI default).
     pub effort: Option<String>,
     /// A project context was injected when the chat was created.
@@ -99,7 +103,7 @@ const SELECT: &str = "SELECT t.id, t.project_id, p.name, t.agent, t.model, t.tit
             COALESCE(u.tokens, 0), COALESCE(u.cost, 0.0), t.cwd, t.permission_mode, t.effort, t.context IS NOT NULL,
             t.workspace_device, t.workspace_device_name, t.workspace_cwd, t.workspace_project_id,
             t.workspace_project_name, t.workspace_os, t.context_tokens, t.context_window, t.context_compacted_at,
-            t.task_plan_json, t.plan_auto_approve, t.group_id
+            t.task_plan_json, t.plan_auto_approve, t.group_id, t.fast_mode, t.fast_mode_report
      FROM threads t
      LEFT JOIN projects p ON p.id = t.project_id
      LEFT JOIN (SELECT thread_id, SUM(input_tokens + output_tokens) AS tokens, SUM(cost_usd) AS cost
@@ -141,6 +145,10 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
         cwd: row.get(14)?,
         permission_mode: row.get(15)?,
         plan_auto_approve: row.get::<_, i64>(28)? != 0,
+        fast_mode: FastMode {
+            enabled: row.get::<_, i64>(30)? != 0,
+            report: row.get::<_, Option<String>>(31)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+        },
         effort: row.get(16)?,
         has_context: row.get(17)?,
         workspace,
@@ -192,6 +200,7 @@ pub struct ThreadRuntime {
     pub cwd: Option<String>,
     pub permission_mode: String,
     pub plan_auto_approve: bool,
+    pub fast_mode: bool,
     pub effort: Option<String>,
     pub session_ref: Option<String>,
     /// Frozen project context (markdown) injected into this chat.
@@ -261,7 +270,7 @@ pub fn runtime(conn: &Connection, id: &str) -> AppResult<Option<ThreadRuntime>> 
         "SELECT id, agent, project_id, model, cwd, permission_mode, session_ref, title, effort, context,
                 workspace_device, workspace_device_name, workspace_cwd, workspace_project_id, workspace_project_name,
                 workspace_grant_id, workspace_os, context_tokens, context_window, context_compacted_at,
-                plan_auto_approve
+                plan_auto_approve, fast_mode
          FROM threads WHERE id = ?1 AND deleted_at IS NULL",
     )?;
     Ok(stmt
@@ -277,6 +286,7 @@ pub fn runtime(conn: &Connection, id: &str) -> AppResult<Option<ThreadRuntime>> 
                 cwd: r.get(4)?,
                 permission_mode: r.get(5)?,
                 plan_auto_approve: r.get::<_, i64>(20)? != 0,
+                fast_mode: r.get::<_, i64>(21)? != 0,
                 session_ref: r.get(6)?,
                 title: r.get(7)?,
                 effort: r.get(8)?,
@@ -399,6 +409,35 @@ pub fn get_task_plan(conn: &Connection, id: &str) -> AppResult<Vec<PlanTask>> {
     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
+/// Turns fast mode on or off. `report`: what is already known about it.
+pub fn set_fast_mode(conn: &Connection, id: &str, enabled: bool, report: &FastModeReport) -> AppResult<()> {
+    let json = if enabled { Some(serde_json::to_string(report)?) } else { None };
+    conn.execute(
+        "UPDATE threads SET fast_mode = ?2, fast_mode_report = ?3 WHERE id = ?1 AND deleted_at IS NULL",
+        rusqlite::params![id, i64::from(enabled), json],
+    )?;
+    Ok(())
+}
+
+/// Records what the CLI reports, when fast mode is on in this chat. The new value if it changed; the speed of the last
+/// answer is kept when the report has none.
+pub fn set_fast_report(conn: &Connection, id: &str, mut report: FastModeReport) -> AppResult<Option<FastMode>> {
+    let current: Option<Option<String>> = conn
+        .query_row("SELECT fast_mode_report FROM threads WHERE id = ?1 AND fast_mode = 1", [id], |r| r.get(0))
+        .optional()?;
+    let Some(current) = current else { return Ok(None) };
+    let current: FastModeReport = current.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if report.last_speed.is_none() {
+        report.last_speed.clone_from(&current.last_speed);
+    }
+    if report == current {
+        return Ok(None);
+    }
+    set_fast_mode(conn, id, true, &report)?;
+    Ok(Some(FastMode { enabled: true, report }))
+}
+
+/// Another model turns fast mode off: its price and support differ, the user turns it on again knowingly.
 pub fn update_settings(
     conn: &Connection,
     id: &str,
@@ -408,8 +447,17 @@ pub fn update_settings(
     plan_auto_approve: bool,
 ) -> AppResult<()> {
     let n = conn.execute(
-        "UPDATE threads SET model = ?2, effort = ?3, permission_mode = ?4, plan_auto_approve = ?5 WHERE id = ?1 AND deleted_at IS NULL",
-        rusqlite::params![id, model, effort, permission_mode, i64::from(permission_mode == "plan" && plan_auto_approve)],
+        "UPDATE threads SET model = ?2, effort = ?3, permission_mode = ?4, plan_auto_approve = ?5,
+                fast_mode = CASE WHEN model IS ?2 THEN fast_mode ELSE 0 END,
+                fast_mode_report = CASE WHEN model IS ?2 THEN fast_mode_report END
+         WHERE id = ?1 AND deleted_at IS NULL",
+        rusqlite::params![
+            id,
+            model,
+            effort,
+            permission_mode,
+            i64::from(permission_mode == "plan" && plan_auto_approve)
+        ],
     )?;
     if n == 0 {
         return Err(AppError::NotFound(format!("chat {id}")));
@@ -563,7 +611,7 @@ const SELECT_ONE: &str = "SELECT t.id, t.project_id, p.name, t.agent, t.model, t
             t.cwd, t.permission_mode, t.effort, t.context IS NOT NULL,
             t.workspace_device, t.workspace_device_name, t.workspace_cwd, t.workspace_project_id,
             t.workspace_project_name, t.workspace_os, t.context_tokens, t.context_window, t.context_compacted_at,
-            t.task_plan_json, t.plan_auto_approve, t.group_id
+            t.task_plan_json, t.plan_auto_approve, t.group_id, t.fast_mode, t.fast_mode_report
      FROM threads t
      LEFT JOIN projects p ON p.id = t.project_id";
 
@@ -1075,5 +1123,38 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn fast_mode_is_off_by_default_and_ends_with_the_model() {
+        use crate::agents::claude::fast::FastModeState;
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::apply(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO threads (id, agent, model, title, status, created_at, updated_at, permission_mode)
+             VALUES ('t1', 'claude_code', 'claude-opus-5-5', 'x', 'idle', 1, 1, 'manual')",
+            [],
+        )
+        .unwrap();
+        let on = |speed: Option<&str>| FastModeReport {
+            state: Some(FastModeState::On),
+            reason: None,
+            last_speed: speed.map(str::to_string),
+        };
+        assert_eq!(get(&conn, "t1").unwrap().unwrap().fast_mode, FastMode::default());
+        // Not asked for: what the CLI says is ignored.
+        assert_eq!(set_fast_report(&conn, "t1", on(None)).unwrap(), None);
+
+        set_fast_mode(&conn, "t1", true, &FastModeReport::default()).unwrap();
+        assert!(runtime(&conn, "t1").unwrap().unwrap().fast_mode);
+        assert_eq!(set_fast_report(&conn, "t1", on(Some("fast"))).unwrap().unwrap().report, on(Some("fast")));
+        // The next `init` carries no speed: nothing new to show.
+        assert_eq!(set_fast_report(&conn, "t1", on(None)).unwrap(), None);
+        assert_eq!(get(&conn, "t1").unwrap().unwrap().fast_mode.report, on(Some("fast")));
+
+        update_settings(&conn, "t1", Some("claude-opus-5-5"), Some("high"), "plan", false).unwrap();
+        assert!(get(&conn, "t1").unwrap().unwrap().fast_mode.enabled, "effort and permissions keep it");
+        update_settings(&conn, "t1", Some("claude-fable-5-2"), None, "plan", false).unwrap();
+        assert_eq!(get(&conn, "t1").unwrap().unwrap().fast_mode, FastMode::default(), "another model turns it off");
     }
 }

@@ -354,6 +354,9 @@ export const useLive = create<LiveState>((set, get) => ({
         case "PermissionModeChanged":
           next = { ...next, permissionMode: event.mode, planAutoApprove: event.planAutoApprove ?? false };
           break;
+        case "FastModeChanged":
+          next = { ...next, fastMode: event.fastMode };
+          break;
         case "BackgroundTasksChanged":
           next = { ...next, backgroundTasks: event.running };
           break;

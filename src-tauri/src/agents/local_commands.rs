@@ -172,6 +172,8 @@ pub fn is_mutating_slash(text: &str) -> bool {
         }
         "mcp" => matches!(sub, "add" | "remove" | "rm" | "enable" | "disable" | "login" | "logout"),
         "features" => matches!(sub, "enable" | "disable"),
+        // Spends the user's credits: never turned on by another chat's AI, nor by a device without full access.
+        "fast" => !sub.eq_ignore_ascii_case("off"),
         _ => false,
     }
 }
@@ -206,6 +208,8 @@ pub fn match_command(agent: AgentKind, text: &str) -> Option<LocalCommand> {
         (AgentKind::ClaudeCode | AgentKind::Antigravity | AgentKind::Codex, "skills" | "plugin") => true,
         // Claude Code TUI-only commands bridged via CLI or config files.
         (AgentKind::ClaudeCode, "doctor" | "hooks" | "agents") => true,
+        // The CLI refuses it until the session opts in: see `claude::fast`.
+        (AgentKind::ClaudeCode, "fast") => true,
         // Antigravity CLI subcommands.
         (AgentKind::Antigravity, "mcp" | "agents" | "models" | "changelog") => true,
         // Codex CLI subcommands & stored quota usage.
@@ -331,6 +335,14 @@ pub fn menu_commands(agent: AgentKind) -> Vec<SlashCommand> {
 
     match agent {
         AgentKind::ClaudeCode => {
+            list.push(cmd(
+                "fast",
+                "Mode rapide : réponses plus rapides, facturées 2 × sur les crédits d'utilisation",
+                "Fast mode: faster answers, billed 2 × from usage credits",
+                Some("[on|off]"),
+                Command,
+                Vec::new(),
+            ));
             list.push(cmd(
                 "plugin",
                 "Gérer les plugins Claude Code (liste, activer, installer, marketplace…)",
@@ -1328,6 +1340,9 @@ mod tests {
         assert!(is_mutating_slash("/mcp remove github"));
         assert!(!is_mutating_slash("/mcp list"));
         assert!(is_mutating_slash("/features enable fast_mode"));
+        assert!(is_mutating_slash("/fast") && is_mutating_slash("/fast on") && !is_mutating_slash("/fast off"));
+        assert!(match_command(AgentKind::ClaudeCode, "/fast on").is_some());
+        assert!(match_command(AgentKind::Codex, "/fast").is_none());
         assert!(!is_mutating_slash("/features list"));
 
         // Claude Code handles /mcp natively, so Neuron does not intercept it there.

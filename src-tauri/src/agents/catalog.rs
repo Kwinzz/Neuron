@@ -31,6 +31,9 @@ pub struct ModelInfo {
     /// Model families whose reasoning level is a separate model id (Antigravity: `gemini-4-neon-high`):
     /// effort -> concrete model id. The picker shows the family once and the level picks the variant.
     pub effort_models: Option<BTreeMap<String, String>>,
+    /// Claude Code fast mode (`/fast`) works with this model.
+    #[serde(default)]
+    pub supports_fast_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -78,6 +81,7 @@ fn model(id: &str, label: &str, hint: Option<&str>, efforts: &[&str], default_ef
         efforts: strings(efforts),
         default_effort: default_effort.map(str::to_string),
         effort_models: None,
+        supports_fast_mode: false,
     }
 }
 
@@ -219,6 +223,7 @@ pub fn parse_claude_models(raw: &str) -> (Vec<ModelInfo>, Option<String>) {
         display_name: Option<String>,
         description: Option<String>,
         efforts: Vec<String>,
+        fast: bool,
     }
 
     let mut default_resolved: Option<String> = None;
@@ -267,7 +272,9 @@ pub fn parse_claude_models(raw: &str) -> (Vec<ModelInfo>, Option<String>) {
             if listed.is_empty() { strings(CLAUDE_EFFORTS) } else { listed }
         };
 
+        let listed_fast = entry.get("supportsFastMode").and_then(Value::as_bool) == Some(true);
         parsed.push(RawClaudeModel {
+            fast: crate::agents::claude::fast::supported(&id, listed_fast),
             id,
             base,
             display_name: entry.get("displayName").and_then(Value::as_str).map(str::to_string),
@@ -290,6 +297,7 @@ pub fn parse_claude_models(raw: &str) -> (Vec<ModelInfo>, Option<String>) {
                 efforts: m.efforts,
                 default_effort: None,
                 effort_models: None,
+                supports_fast_mode: m.fast,
             }
         })
         .collect();
@@ -371,6 +379,7 @@ fn claude_fallback_models() -> Vec<ModelInfo> {
         efforts: strings(CLAUDE_EFFORTS),
         default_effort: None,
         effort_models: None,
+        supports_fast_mode: false,
     };
     vec![
         entry("opus", "Claude Opus", Some(crate::i18n::pick("Le plus capable", "Most capable"))),
@@ -424,6 +433,7 @@ pub fn parse_codex_models(raw: &str) -> Vec<ModelInfo> {
                         efforts,
                         default_effort: m.get("default_reasoning_level").and_then(Value::as_str).map(str::to_string),
                         effort_models: None,
+                        supports_fast_mode: false,
                     })
                 })
                 .collect()
@@ -578,6 +588,7 @@ pub fn generic_provider(profiles: &[crate::app_settings::GenericCliProfile]) -> 
                 efforts: Vec::new(),
                 default_effort: None,
                 effort_models: None,
+                supports_fast_mode: false,
             })
             .collect(),
         default_model: None,
@@ -685,7 +696,7 @@ mod tests {
             r#"{"type":"control_response","response":{"subtype":"success","request_id":"neuron-models","response":{"models":["#,
             r#"{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Use the default model (currently Opus 5.6)","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},"#,
             r#"{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work · $4/$20 per Mtok","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},"#,
-            r#"{"value":"claude-fable-5-2[1m]","resolvedModel":"claude-fable-5-2","displayName":"Fable","description":"Fable 5.2 · Most capable for hardest tasks","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},"#,
+            r#"{"value":"claude-fable-5-2[1m]","resolvedModel":"claude-fable-5-2","displayName":"Fable","description":"Fable 5.2 · Most capable for hardest tasks","supportsFastMode":true,"supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},"#,
             r#"{"value":"sonnet","resolvedModel":"claude-sonnet-5-6","displayName":"Sonnet","description":"Sonnet 5.6 · Most efficient · $2/$10 per Mtok","supportsEffort":true,"supportedEffortLevels":["low","medium","high"]},"#,
             r#"{"value":"sonnet[1m]","resolvedModel":"claude-sonnet-5-6","displayName":"Sonnet (1M context)","description":"Sonnet 5.6 · Long context","supportsEffort":true,"supportedEffortLevels":["low","medium","high"]},"#,
             r#"{"value":"haiku","resolvedModel":"claude-haiku-5-5-20261001","displayName":"Haiku","description":"Haiku 5.5 · Fastest","supportsEffort":false}"#,
@@ -714,6 +725,7 @@ mod tests {
 
         assert_eq!(models[4].id, "claude-haiku-5-5-20261001");
         assert_eq!(models[4].label, "Claude Haiku 5.5");
+        assert_eq!(models.iter().map(|m| m.supports_fast_mode).collect::<Vec<_>>(), [false, true, false, false, false]);
         assert!(models[4].efforts.is_empty(), "supportsEffort=false clears efforts");
 
         // Error or garbage yields empty list (caller falls back to static aliases).

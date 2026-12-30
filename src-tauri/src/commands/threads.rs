@@ -720,6 +720,13 @@ async fn apply_settings(
     {
         state.agents.mark_stale(&thread_id);
     }
+    if before.is_some_and(|b| b.fast_mode) && !summary.fast_mode.enabled {
+        crate::agents::registry::emit_event(
+            state.events.as_ref(),
+            &thread_id,
+            crate::agents::events::AgentEvent::FastModeChanged { fast_mode: summary.fast_mode.clone() },
+        );
+    }
     if perm_changed {
         crate::agents::registry::emit_event(
             state.events.as_ref(),
@@ -742,6 +749,13 @@ pub async fn update_thread_settings(
     settings: ThreadSettingsInput,
 ) -> AppResult<ThreadSummary> {
     update_thread_settings_inner(&state, thread_id, settings).await
+}
+
+/// Turn Claude Code's fast mode on or off in a chat (billed extra). Fails with the reason when the model or the account
+/// can't use it.
+#[tauri::command]
+pub async fn set_fast_mode(state: State<'_, Shared>, thread_id: String, enabled: bool) -> AppResult<ThreadSummary> {
+    crate::agents::claude::fast::set(&state, &thread_id, Some(enabled)).await
 }
 
 pub(crate) async fn create_project_inner(

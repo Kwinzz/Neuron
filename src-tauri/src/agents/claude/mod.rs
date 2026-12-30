@@ -4,6 +4,7 @@
 //! - stdout: parsed by [`parser::ClaudeParser`].
 //! - Permissions are delegated to Neuron with `--permission-prompts host --permission-prompt-tool stdio`.
 
+pub mod fast;
 pub mod parser;
 pub mod quota;
 
@@ -96,6 +97,10 @@ pub fn build_args(spec: &SessionSpec) -> Vec<String> {
     args.extend(["--permission-mode".into(), mode.into(), "--allow-dangerously-skip-permissions".into()]);
     if let Some(model) = spec.model.as_deref().filter(|m| !m.trim().is_empty()) {
         args.extend(["--model".into(), model.trim().into()]);
+    }
+    // Only next to an explicit model: on the default one, the CLI may start on another model to honour fast mode.
+    if spec.fast_mode && args.iter().any(|a| a == "--model") {
+        args.extend(["--settings".into(), json!({ "fastMode": true }).to_string()]);
     }
     if let Some(effort) = spec.effort.as_deref().filter(|e| ALLOWED_EFFORT_LEVELS.contains(e)) {
         args.extend(["--effort".into(), effort.into()]);
@@ -213,6 +218,11 @@ pub fn encode_command(command: &SessionCommand) -> Option<Value> {
             "request_id": uuid::Uuid::new_v4().to_string(),
             "request": { "subtype": "set_permission_mode", "mode": claude_mode(mode) },
         })),
+        SessionCommand::SetFastMode(enabled) => Some(json!({
+            "type": "control_request",
+            "request_id": uuid::Uuid::new_v4().to_string(),
+            "request": { "subtype": "apply_flag_settings", "settings": { "fastMode": enabled } },
+        })),
         SessionCommand::Interrupt => Some(json!({
             "type": "control_request",
             "request_id": uuid::Uuid::new_v4().to_string(),
@@ -293,6 +303,7 @@ mod tests {
             attachments_dir: None,
             generic: None,
             claude_default_tools: Vec::new(),
+            fast_mode: false,
         }
     }
 
@@ -315,6 +326,19 @@ mod tests {
         let mut weird = spec();
         weird.permission_mode = "rm -rf".into();
         assert!(build_args(&weird).join(" ").contains("--permission-mode manual"));
+    }
+
+    #[test]
+    fn fast_mode_is_opt_in_and_needs_an_explicit_model() {
+        assert!(!build_args(&spec()).contains(&"--settings".to_string()));
+        let mut fast = spec();
+        fast.fast_mode = true;
+        assert!(build_args(&fast).join(" ").contains(r#"--settings {"fastMode":true}"#));
+        fast.model = None;
+        assert!(!build_args(&fast).contains(&"--settings".to_string()));
+
+        let off = encode_command(&SessionCommand::SetFastMode(false)).unwrap();
+        assert_eq!(off["request"], json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": false } }));
     }
 
     #[test]

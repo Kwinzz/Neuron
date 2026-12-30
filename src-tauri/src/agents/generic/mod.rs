@@ -321,7 +321,7 @@ async fn session_loop(
                         shutdown = true;
                         (turn.kill)();
                     }
-                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetConfig { .. } | SessionCommand::SideQuestion { .. }) => {}
+                    Some(SessionCommand::Permission(_) | SessionCommand::SetMode(_) | SessionCommand::SetFastMode(_) | SessionCommand::SetConfig { .. } | SessionCommand::SideQuestion { .. }) => {}
                 },
             }
             if stopped || shutdown {
@@ -377,6 +377,7 @@ pub async fn test_profile(profile: GenericCliProfile, cwd: std::path::PathBuf) -
         attachments_dir: None,
         generic: Some(profile.clone()),
         claude_default_tools: Vec::new(),
+        fast_mode: false,
     };
     let handle = GenericAdapter.start(&spec)?;
     let mut events = handle.events;

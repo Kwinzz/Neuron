@@ -169,6 +169,7 @@ export function reduceTimeline(
     case "BackgroundTasksChanged":
     case "ContextUsage":
     case "PermissionModeChanged":
+    case "FastModeChanged":
     case "TurnSummary":
     case "ThreadTitleChanged":
     case "SubagentUpdate":

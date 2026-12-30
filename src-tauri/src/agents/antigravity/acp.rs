@@ -726,6 +726,8 @@ async fn run_loop(
                         };
                         let _ = write_json(&mut stdin, &reply).await;
                     }
+                    // Claude Code only.
+                    SessionCommand::SetFastMode(_) => {}
                     SessionCommand::SetMode(mode) => {
                         permission_mode = mode;
                         let (acp_mode_id, bypass) = acp_mode(&permission_mode, is_remote);

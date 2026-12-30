@@ -646,6 +646,27 @@ impl AgentRegistry {
             if track_status {
                 emit(sink, thread_id, AgentEvent::ThreadStatusChanged { status: ThreadStatus::Starting, detail: None });
             }
+            // `/fast` acts on the running session, which the other local commands never touch.
+            if cmd.name == "fast" {
+                let state = Arc::clone(state);
+                tauri::async_runtime::spawn(async move {
+                    let outcome = crate::agents::claude::fast::run_command(&state, &runtime.id, &cmd.args)
+                        .await
+                        .map_err(|e| e.to_string());
+                    let (events, db) = (Arc::clone(&state.events), state.db.clone());
+                    finish_local_command(
+                        events,
+                        db,
+                        runtime.id,
+                        cmd.name,
+                        json!({ "name": "fast" }),
+                        outcome,
+                        track_status,
+                    )
+                    .await;
+                });
+                return Ok(());
+            }
             let (events, db, runtime) = (Arc::clone(&state.events), db.clone(), runtime.clone());
             tauri::async_runtime::spawn(async move { run_local_command(events, db, runtime, cmd, track_status).await });
             return Ok(());
@@ -948,6 +969,7 @@ impl AgentRegistry {
             attachments_dir: Some(crate::attachments::root(&state.paths.data_dir)),
             generic,
             claude_default_tools,
+            fast_mode: runtime.fast_mode,
         };
         let handle = match adapter.start(&spec) {
             Ok(h) => h,
@@ -1221,6 +1243,15 @@ impl AgentRegistry {
             emit_event(events, thread_id, AgentEvent::PermissionResolved { request_id, allow: true });
         }
         applied
+    }
+
+    /// Turns fast mode on or off in a running session. Not running: the next launch reads it from the chat.
+    pub fn set_fast_live(&self, thread_id: &str, enabled: bool) {
+        if let Some(s) = self.lock().get_mut(thread_id)
+            && s.commands.send(SessionCommand::SetFastMode(enabled)).is_err()
+        {
+            s.stale = true;
+        }
     }
 
     /// Whether a message sent now is read during the current turn, between two steps: only Claude Code does that.
@@ -1722,6 +1753,14 @@ impl AgentRegistry {
                     let (tid, m) = (id.clone(), mode.clone());
                     persist!(move |c| threads::set_permission_mode(c, &tid, &m, plan_auto_approve));
                     emit(sink, &id, AgentEvent::PermissionModeChanged { mode, plan_auto_approve });
+                }
+                AdapterEvent::FastMode(report) => {
+                    let tid = id.clone();
+                    match db.call(move |c| threads::set_fast_report(c, &tid, report)).await {
+                        Ok(Some(fast_mode)) => emit(sink, &id, AgentEvent::FastModeChanged { fast_mode }),
+                        Ok(None) => {}
+                        Err(err) => tracing::warn!(thread = %id, %err, "fast mode report not saved"),
+                    }
                 }
                 AdapterEvent::ModelChanged(m) => {
                     model = Some(m.clone());
@@ -2969,6 +3008,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -3121,6 +3161,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -3273,6 +3314,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -3374,6 +3416,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -3498,6 +3541,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -3666,6 +3710,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
 
         let pump_handle = {
@@ -4139,6 +4184,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
         let pump_handle = tokio::spawn(Arc::clone(&state.agents).pump(Arc::clone(&state), rt, ev_rx, inj_rx, 1, None));
 
@@ -4287,6 +4333,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
         let h1 = tokio::spawn(Arc::clone(&state.agents).pump(Arc::clone(&state), rt_plan, ev_rx, inj_rx, 1, None));
         ev_tx
@@ -4360,6 +4407,7 @@ mod tests {
             context_tokens: None,
             context_window: None,
             context_compacted_at: None,
+            fast_mode: false,
         };
         let h2 = tokio::spawn(Arc::clone(&state.agents).pump(Arc::clone(&state), rt_crash, ev_rx2, inj_rx2, 1, None));
         ev_tx2.send(AdapterEvent::Exited { code: Some(1), stderr_tail: "boom".into() }).unwrap();

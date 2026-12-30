@@ -25,6 +25,7 @@ const NEON: ModelInfo = {
     high: "gemini-4-neon-high",
     xhigh: "gemini-4-neon-xhigh",
   },
+  supportsFastMode: false,
 };
 
 const ORCHESTRATOR: ModelInfo = {
@@ -35,6 +36,7 @@ const ORCHESTRATOR: ModelInfo = {
   efforts: [],
   defaultEffort: null,
   effortModels: null,
+  supportsFastMode: false,
 };
 
 const AGY_OPUS: ModelInfo = {
@@ -49,6 +51,7 @@ const AGY_OPUS: ModelInfo = {
     medium: "claude-opus-5-5-medium",
     high: "claude-opus-5-5-high",
   },
+  supportsFastMode: false,
 };
 
 const CLAUDE_OPUS: ModelInfo = {
@@ -59,6 +62,7 @@ const CLAUDE_OPUS: ModelInfo = {
   efforts: ["low", "medium", "high", "xhigh", "max"],
   defaultEffort: null,
   effortModels: null,
+  supportsFastMode: false,
 };
 
 const PROVIDERS: ProviderCatalog[] = [

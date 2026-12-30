@@ -204,6 +204,7 @@ function normalizeThread(t: ThreadSummary): ThreadSummary {
     t.contextCompactPercent !== undefined &&
     t.contextCompactedAt !== undefined &&
     t.planAutoApprove !== undefined &&
+    t.fastMode !== undefined &&
     t.taskPlan !== undefined &&
     t.group !== undefined &&
     t.groupId !== undefined
@@ -218,6 +219,7 @@ function normalizeThread(t: ThreadSummary): ThreadSummary {
     contextCompactPercent: t.contextCompactPercent ?? null,
     contextCompactedAt: t.contextCompactedAt ?? null,
     planAutoApprove: t.planAutoApprove ?? false,
+    fastMode: t.fastMode ?? { enabled: false, report: { state: null, reason: null, lastSpeed: null } },
     taskPlan: Array.isArray(t.taskPlan) ? t.taskPlan : [],
     group: t.group ?? null,
     groupId: t.groupId ?? null,
@@ -371,11 +373,11 @@ export const ipc = {
    */
   restGroupMember: (threadId: string, memberId: string, until: number | null) =>
     call<void>(deviceOfThread(threadId), "rest_group_member", { threadId, memberId, until }),
-  /** What a participant did behind one of its messages. */
-  groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
   /** Takes a participant out (never the last one); its messages stay. Paired computer: `RemoteCapabilities.groupRemove`. */
   removeGroupMember: (threadId: string, memberId: string) =>
     callThread(deviceOfThread(threadId), "remove_group_member", { threadId, memberId }),
+  /** What a participant did behind one of its messages. */
+  groupWork: (memberId: string, fromSeq: number, toSeq: number) =>
     call<ChatItem[]>(deviceOfThread(memberId), "get_group_work", { memberId, fromSeq, toSeq }),
   /** Slash commands of a provider in a folder (« / » menu; cached 15 min server-side). */
   listSlashCommands: (agent: AgentKind, cwd: string | null, device: string | null = null) =>
@@ -461,6 +463,9 @@ export const ipc = {
   defaultCwd: (device: string | null = null) => call<string>(device, "default_cwd"),
   updateThreadSettings: (threadId: string, settings: ThreadSettingsInput) =>
     callThread(deviceOfThread(threadId), "update_thread_settings", { threadId, settings }),
+  /** Claude Code fast mode (billed extra). Turning it on checks the model and the account first: a few seconds. */
+  setFastMode: (threadId: string, enabled: boolean) =>
+    callThread(deviceOfThread(threadId), "set_fast_mode", { threadId, enabled }),
   /** Registers an existing folder of this device (or of `device`) as a project; that device's project list. */
   createProject: async (path: string, name?: string, device: string | null = null): Promise<ProjectSummary[]> => {
     const list = await call<ProjectSummary[]>(device, "create_project", { path, name: name ?? null });

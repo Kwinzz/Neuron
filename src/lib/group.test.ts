@@ -32,7 +32,7 @@ test("counts the agents at work, waiting for an approval included", () => {
 
 test("names participants like the backend", () => {
   const model = (id: string, label: string, effortModels: Record<string, string> | null = null) => ({
-    id, label, hint: null, vendor: "other", efforts: [], defaultEffort: null, effortModels,
+    id, label, hint: null, vendor: "other", efforts: [], defaultEffort: null, effortModels, supportsFastMode: false,
   });
   const providers: ProviderCatalog[] = [
     { agent: "claude_code", label: "", available: true, note: null, defaultModel: "claude-opus-5-6",

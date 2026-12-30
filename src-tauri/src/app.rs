@@ -168,6 +168,7 @@ pub fn run() {
             commands::threads::prompt_history,
             commands::threads::default_cwd,
             commands::threads::update_thread_settings,
+            commands::threads::set_fast_mode,
             commands::threads::list_models,
             commands::access::agent_access,
             commands::access::check_agent_access,

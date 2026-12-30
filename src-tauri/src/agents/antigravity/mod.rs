@@ -334,6 +334,7 @@ mod tests {
             attachments_dir: None,
             generic: None,
             claude_default_tools: Vec::new(),
+            fast_mode: false,
         }
     }
 

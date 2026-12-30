@@ -67,6 +67,9 @@ struct FileState {
     prev_total: Option<String>,
 }
 
+/// Fast mode price over the standard one, the same for every model that has it (Fable 5.2, Opus 5.5, Opus 5).
+const FAST_PRICE: f64 = 2.0;
+
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
     key: String,
@@ -74,6 +77,8 @@ struct Row {
     cwd: Option<String>,
     ts: i64,
     usage: TokenUsage,
+    /// Claude answer served in fast mode, billed twice the standard rate (input, output and cache).
+    fast: bool,
 }
 
 fn u(v: &Value, key: &str) -> u64 {
@@ -91,6 +96,7 @@ fn claude_row(line: &str) -> Option<Row> {
     }
     let message = v.get("message")?;
     let usage = message.get("usage")?;
+    let fast = usage.get("speed").and_then(Value::as_str) == Some("fast");
     let model = message.get("model").and_then(Value::as_str).filter(|m| !m.starts_with('<'));
     let usage = TokenUsage {
         input: u(usage, "input_tokens"),
@@ -110,6 +116,7 @@ fn claude_row(line: &str) -> Option<Row> {
         cwd: v.get("cwd").and_then(Value::as_str).map(str::to_owned),
         ts: v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339)?,
         usage,
+        fast,
     })
 }
 
@@ -171,6 +178,7 @@ fn codex_row(line: &str, state: &mut FileState) -> Option<Row> {
                 cwd: state.cwd.clone(),
                 ts,
                 usage,
+                fast: false,
             })
         }
         _ => None,
@@ -343,6 +351,7 @@ fn store(
         )?;
         for row in rows {
             let cost = row.model.as_deref().and_then(|m| crate::pricing::estimate(m, &row.usage)).unwrap_or(0.0);
+            let cost = if row.fast { cost * FAST_PRICE } else { cost };
             added += insert.execute(params![
                 project_for(row.cwd.as_deref(), projects),
                 source.agent(),
@@ -494,6 +503,8 @@ mod tests {
         );
         assert_eq!(row.model.as_deref(), Some("claude-opus-5-5"));
         assert_eq!(row.cwd.as_deref(), Some("C:\\work"));
+        assert!(!row.fast);
+        assert!(claude_row(&line.replace("\"input_tokens\":2", "\"speed\":\"fast\",\"input_tokens\":2")).unwrap().fast);
         // Local commands (`<synthetic>`) carry no tokens; user lines carry no usage.
         assert!(claude_row(r#"{"type":"assistant","timestamp":"2026-11-23T23:23:40Z","message":{"id":"m","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}"#).is_none());
         assert!(claude_row(r#"{"type":"user","message":{"content":"usage"}}"#).is_none());

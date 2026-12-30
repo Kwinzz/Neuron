@@ -31,6 +31,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0023_group_nonstop", include_str!("../../migrations/0023_group_nonstop.sql")),
     ("0024_codex_turn_usage", include_str!("../../migrations/0024_codex_turn_usage.sql")),
     ("0025_merged_usage", include_str!("../../migrations/0025_merged_usage.sql")),
+    ("0026_thread_fast_mode", include_str!("../../migrations/0026_thread_fast_mode.sql")),
 ];
 
 /// Schema version after all embedded migrations are applied.
@@ -351,7 +352,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(apply(&mut conn).unwrap(), LATEST_VERSION);
-        assert_eq!(LATEST_VERSION, 25);
+        assert_eq!(LATEST_VERSION, 26);
 
         let flags: (Option<i64>, Option<i64>, Option<i64>) = conn
             .query_row("SELECT pinned_at, archived_at, deleted_at FROM threads WHERE id = 't1'", [], |r| {

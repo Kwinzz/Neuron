@@ -64,6 +64,8 @@ pub struct SessionSpec {
     /// Last seen default built-in tools from Claude Code's `system/init` (excluding MCP and Task* plan tools).
     /// When non-empty, Claude Code is started with `--tools=<defaults>,TaskCreate,TaskGet,TaskList,TaskUpdate`.
     pub claude_default_tools: Vec<String>,
+    /// Claude Code fast mode (`/fast`), billed extra: only when the user turned it on in this chat.
+    pub fast_mode: bool,
 }
 
 /// A user message: text plus attached files (Neuron's copies, see `attachments`).
@@ -111,6 +113,8 @@ pub enum SessionCommand {
     Interrupt,
     /// Switch the permission mode of the running session (Claude Code & Antigravity; others restart instead).
     SetMode(String),
+    /// Turn fast mode on or off in the running session (Claude Code).
+    SetFastMode(bool),
     /// Switch the model and/or reasoning effort of a running session live (Antigravity ACP).
     SetConfig { model: Option<String>, effort: Option<String> },
     /// `/btw`: a question answered from the conversation without touching the current turn (Claude Code, Antigravity).
@@ -204,6 +208,8 @@ pub enum AdapterEvent {
     },
     /// The agent's permission mode changed (plan approved, `EnterPlanMode`, live switch). Neuron's id.
     ModeChanged(String),
+    /// What Claude Code reports about fast mode, in a session that asked for it.
+    FastMode(claude::fast::FastModeReport),
     /// The active model changed live in a running session (Antigravity ACP `config_option_update`).
     ModelChanged(String),
     /// Output of a command the CLI ran itself, without the model (Claude Code `/usage`, `/context`…).
